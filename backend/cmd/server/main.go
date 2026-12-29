@@ -46,6 +46,7 @@ func main() {
 	policyH := handler.NewPolicyHandler(db, cfg, watchRestEngine)
 	holidayH := handler.NewHolidayHandler(db, holidaySyncer, watchRestEngine)
 	activityH := handler.NewActivityHandler(db)
+	versionH := handler.NewVersionHandler(cfg)
 
 	api := r.Group("/api/v1")
 	{
@@ -59,6 +60,7 @@ func main() {
 		{
 			protected.GET("/auth/me", authH.Me)
 			protected.POST("/auth/logout", authH.Logout)
+			protected.GET("/system/version-check", versionH.Check)
 
 			// 路由 + 设备维度：受控设备与规则管理
 			protected.GET("/devices", deviceH.List)

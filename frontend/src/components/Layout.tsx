@@ -17,9 +17,18 @@ import {
   Check,
   ChevronDown,
   UserCircle2,
+  ArrowUpCircle,
+  ExternalLink,
 } from 'lucide-react'
-import { clearToken, UserInfo } from '../lib/api'
+import { apiRequest, clearToken, UserInfo } from '../lib/api'
 import { applyTheme, getStoredTheme, ThemeMode } from '../lib/theme'
+
+interface VersionCheckInfo {
+  current_version: string
+  latest_version: string
+  has_update: boolean
+  release_url: string
+}
 
 interface LayoutProps {
   user: UserInfo
@@ -50,8 +59,26 @@ export function Layout({ user, version, onLogout, children }: LayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [theme, setTheme] = useState<ThemeMode>(getStoredTheme())
   const [themeMenuOpen, setThemeMenuOpen] = useState(false)
+  const [updateInfo, setUpdateInfo] = useState<VersionCheckInfo | null>(null)
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
   const themeMenuRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
+
+  useEffect(() => {
+    let active = true
+    apiRequest<VersionCheckInfo>('/system/version-check')
+      .then((info) => {
+        if (active && info?.has_update) {
+          setUpdateInfo(info)
+        }
+      })
+      .catch(() => {
+        // 静默忽略网络不可达时的版本检测失败
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -117,9 +144,22 @@ export function Layout({ user, version, onLogout, children }: LayoutProps) {
         </nav>
 
         {/* Sidebar Footer Version */}
-        <div className="px-5 py-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-400">
-          <span>爱快守护</span>
+        <div className="px-4 py-3 border-t border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-400">
           <span className="font-mono">版本 {version}</span>
+          {updateInfo?.has_update ? (
+            <a
+              href={updateInfo.release_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`发现新版本 ${updateInfo.latest_version}，点击前往 GitHub 查看更新`}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition-colors"
+            >
+              <ArrowUpCircle className="w-3 h-3" />
+              新版本 {updateInfo.latest_version}
+            </a>
+          ) : (
+            <span>爱快守护</span>
+          )}
         </div>
       </aside>
 
@@ -144,8 +184,32 @@ export function Layout({ user, version, onLogout, children }: LayoutProps) {
             </span>
           </div>
 
-          {/* Right Controls: Theme Dropdown + User Info + Logout */}
+          {/* Right Controls: Update Notice + Theme Dropdown + User Info + Logout */}
           <div className="flex items-center gap-2.5 sm:gap-3">
+            {updateInfo?.has_update && !updateBannerDismissed && (
+              <div className="hidden sm:inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                <a
+                  href={updateInfo.release_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="点击前往 GitHub 查看新版本并自行升级"
+                  className="inline-flex items-center gap-1 hover:underline"
+                >
+                  <ArrowUpCircle className="w-3.5 h-3.5 text-amber-600" />
+                  <span>发现新版本 {updateInfo.latest_version}</span>
+                  <ExternalLink className="w-3 h-3 opacity-75" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setUpdateBannerDismissed(true)}
+                  title="本次会话暂不提醒"
+                  className="p-0.5 rounded-full hover:bg-amber-200/60 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+
             {/* Theme Dropdown */}
             <div className="relative" ref={themeMenuRef}>
               <button
@@ -229,8 +293,19 @@ export function Layout({ user, version, onLogout, children }: LayoutProps) {
                 {label}
               </NavLink>
             ))}
-            <div className="pt-2 mt-2 border-t border-slate-200 px-3 text-xs text-slate-400 font-mono">
-              ikuai-guardian · {version}
+            <div className="pt-2 mt-2 border-t border-slate-200 px-3 flex items-center justify-between text-xs text-slate-400 font-mono">
+              <span>ikuai-guardian · {version}</span>
+              {updateInfo?.has_update && (
+                <a
+                  href={updateInfo.release_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-amber-700 font-sans font-medium"
+                >
+                  <ArrowUpCircle className="w-3.5 h-3.5" />
+                  新版本 {updateInfo.latest_version}
+                </a>
+              )}
             </div>
           </div>
         )}

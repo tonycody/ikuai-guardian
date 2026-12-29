@@ -1,11 +1,52 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Shield, Router, ArrowRight, Sun, Moon, Monitor, Palette } from 'lucide-react'
-import { UserInfo } from '../lib/api'
+import {
+  Shield,
+  Router,
+  ArrowRight,
+  Sun,
+  Moon,
+  Monitor,
+  Palette,
+  RefreshCw,
+  ArrowUpCircle,
+  CheckCircle2,
+  ExternalLink,
+} from 'lucide-react'
+import { apiRequest, UserInfo } from '../lib/api'
 import { applyTheme, getStoredTheme, ThemeMode } from '../lib/theme'
+
+interface VersionCheckInfo {
+  current_version: string
+  latest_version: string
+  has_update: boolean
+  release_url: string
+  checked_at?: string
+  error?: string
+}
 
 export function SettingsPage({ user }: { user: UserInfo }) {
   const [theme, setTheme] = useState<ThemeMode>(getStoredTheme())
+  const [verInfo, setVerInfo] = useState<VersionCheckInfo | null>(null)
+  const [checkingVer, setCheckingVer] = useState(false)
+
+  const checkVersion = async (refresh = false) => {
+    setCheckingVer(true)
+    try {
+      const data = await apiRequest<VersionCheckInfo>(
+        `/system/version-check${refresh ? '?refresh=true' : ''}`,
+      )
+      setVerInfo(data)
+    } catch {
+      // ignore
+    } finally {
+      setCheckingVer(false)
+    }
+  }
+
+  useEffect(() => {
+    checkVersion(false)
+  }, [])
 
   const handleThemeChange = (mode: ThemeMode) => {
     setTheme(mode)
@@ -82,6 +123,58 @@ export function SettingsPage({ user }: { user: UserInfo }) {
             进入路由器管理 <ArrowRight className="w-4 h-4" />
           </div>
         </Link>
+
+        {/* Version & Update Check Card */}
+        <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-3 md:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-slate-900 font-semibold text-base">
+              <ArrowUpCircle className="w-5 h-5 text-emerald-600" />
+              系统版本与更新检测
+            </div>
+            <button
+              type="button"
+              disabled={checkingVer}
+              onClick={() => checkVersion(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checkingVer ? 'animate-spin' : ''}`} />
+              {checkingVer ? '检测中...' : '立即检查更新'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-sm text-slate-600">
+            <span>
+              当前版本：
+              <span className="font-mono font-semibold text-slate-900">
+                {verInfo?.current_version || '0.1.0'}
+              </span>
+            </span>
+            {verInfo?.has_update ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                <ArrowUpCircle className="w-3.5 h-3.5 text-amber-600" />
+                发现新版本 {verInfo.latest_version}（请按需自行拉取最新镜像升级）
+                {verInfo.release_url && (
+                  <a
+                    href={verInfo.release_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-0.5 underline font-semibold ml-1"
+                  >
+                    查看发布页
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </span>
+            ) : verInfo?.error ? (
+              <span className="text-xs text-slate-400">暂无法连接 GitHub 检测新版本</span>
+            ) : verInfo ? (
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                当前已是最新版本
+              </span>
+            ) : null}
+          </div>
+        </div>
       </div>
     </div>
   )
