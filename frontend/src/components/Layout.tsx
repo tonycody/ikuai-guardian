@@ -11,8 +11,12 @@ import {
   LogOut,
   Menu,
   X,
+  Sun,
+  Moon,
+  Monitor,
 } from 'lucide-react'
 import { clearToken, UserInfo } from '../lib/api'
+import { applyTheme, getStoredTheme, ThemeMode } from '../lib/theme'
 
 interface LayoutProps {
   user: UserInfo
@@ -34,7 +38,13 @@ const systemNavItems = [
 
 export function Layout({ user, onLogout, children }: LayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [theme, setTheme] = useState<ThemeMode>(getStoredTheme())
   const navigate = useNavigate()
+
+  const handleThemeChange = (mode: ThemeMode) => {
+    setTheme(mode)
+    applyTheme(mode)
+  }
 
   const handleLogout = () => {
     clearToken()
@@ -93,18 +103,43 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
             ))}
           </div>
         </nav>
-        <div className="p-4 border-t border-slate-800 flex items-center justify-between">
-          <div className="min-w-0">
-            <p className="text-sm font-medium truncate">{user.username}</p>
-            <p className="text-xs text-slate-400">{user.role}</p>
+        <div className="p-3 border-t border-slate-800 space-y-3">
+          {/* Theme Switcher */}
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-800/90 text-[11px]">
+            {[
+              { mode: 'light' as ThemeMode, label: '浅色', icon: Sun },
+              { mode: 'dark' as ThemeMode, label: '深色', icon: Moon },
+              { mode: 'system' as ThemeMode, label: '系统', icon: Monitor },
+            ].map(({ mode, label, icon: Icon }) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => handleThemeChange(mode)}
+                className={`flex items-center justify-center gap-1 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+                  theme === mode
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {label}
+              </button>
+            ))}
           </div>
-          <button
-            onClick={handleLogout}
-            title="退出登录"
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+
+          <div className="px-1 flex items-center justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-medium truncate">{user.username}</p>
+              <p className="text-xs text-slate-400">{user.role}</p>
+            </div>
+            <button
+              onClick={handleLogout}
+              title="退出登录"
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -143,6 +178,25 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
                 {label}
               </NavLink>
             ))}
+            <div className="pt-2 flex items-center gap-1.5">
+              {[
+                { mode: 'light' as ThemeMode, label: '浅色', icon: Sun },
+                { mode: 'dark' as ThemeMode, label: '深色', icon: Moon },
+                { mode: 'system' as ThemeMode, label: '跟随系统', icon: Monitor },
+              ].map(({ mode, label, icon: Icon }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => handleThemeChange(mode)}
+                  className={`flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-medium ${
+                    theme === mode ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
             <button
               onClick={handleLogout}
               className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-rose-300 hover:bg-slate-800"
