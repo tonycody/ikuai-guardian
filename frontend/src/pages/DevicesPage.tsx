@@ -9,15 +9,11 @@ import {
   Tv,
   Gamepad2,
   ShieldAlert,
-  Sliders,
   Trash2,
   RefreshCw,
   CheckCircle2,
   AlertCircle,
   Search,
-  Ban,
-  Gauge,
-  Timer,
   RotateCcw,
   Pencil,
   ExternalLink,
@@ -413,6 +409,21 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     }
   }
 
+  const openCreatePolicyModal = (d: ManagedDevice) => {
+    resetPolicyForm()
+    setActiveDevice(d)
+  }
+
+  const openEditPolicyModal = (d: ManagedDevice, p: ControlPolicy) => {
+    startEditPolicy(p)
+    setActiveDevice(d)
+  }
+
+  const closePolicyModal = () => {
+    setActiveDevice(null)
+    resetPolicyForm()
+  }
+
   const handleSavePolicy = async (e: FormEvent) => {
     e.preventDefault()
     if (!activeDevice) return
@@ -448,11 +459,12 @@ export function DevicesPage({ user }: { user: UserInfo }) {
             method: 'POST',
             body: JSON.stringify(payload),
           })
-      resetPolicyForm()
+      const wasEditing = !!editingPolicy
+      closePolicyModal()
       if (saved.sync_status === 'synced') {
         setMsg({
           type: 'ok',
-          text: editingPolicy
+          text: wasEditing
             ? `规则「${saved.name}」已更新并重新同步至爱快路由器`
             : `规则「${saved.name}」已保存并同步至爱快路由器`,
         })
@@ -650,96 +662,63 @@ export function DevicesPage({ user }: { user: UserInfo }) {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="space-y-5">
           {filteredDevices.map((d) => {
             const policies = d.policies || []
             const activeCount = policies.filter((p) => p.enabled).length
             return (
               <div
                 key={d.id}
-                className={`rounded-xl border p-5 flex flex-col justify-between gap-4 transition-colors ${
+                className={`rounded-2xl border p-5 space-y-4 transition-colors ${
                   d.enabled
                     ? 'bg-white border-slate-200'
-                    : 'bg-slate-50 border-slate-200 opacity-80'
+                    : 'bg-slate-50 border-slate-200 opacity-85'
                 }`}
               >
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
-                        <DeviceTypeIcon type={d.device_type} />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="font-semibold text-slate-900 truncate">{d.alias}</h3>
-                          {!d.enabled && (
-                            <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-slate-200 text-slate-600 shrink-0">
-                              已停用（不受控）
-                            </span>
-                          )}
-                          {d.is_protected && (
-                            <span
-                              title="已开启防误锁保护"
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium bg-amber-100 text-amber-800 shrink-0"
-                            >
-                              <ShieldAlert className="w-3 h-3" /> 保护
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-500 font-mono truncate">
-                          {d.mac} {d.last_ip ? `· ${d.last_ip}` : ''}
-                        </p>
-                      </div>
+                {/* Device Header Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
+                      <DeviceTypeIcon type={d.device_type} />
                     </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
-                      <RouterIcon className="w-3 h-3" />
-                      {d.router_name || `路由 #${d.router_id}`}
-                    </span>
-                  </div>
-
-                  {/* Policy summary chips */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {policies.length === 0 ? (
-                      <span className="text-xs text-slate-400">尚未配置管控规则</span>
-                    ) : (
-                      policies.slice(0, 3).map((p) => (
-                        <span
-                          key={p.id}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs ${
-                            !p.enabled
-                              ? 'bg-slate-100 text-slate-400 line-through'
-                              : p.policy_type === 'block'
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                          }`}
-                        >
-                          {p.policy_type === 'block' ? (
-                            <Ban className="w-3 h-3" />
-                          ) : p.policy_type === 'qos' ? (
-                            <Gauge className="w-3 h-3" />
-                          ) : (
-                            <Timer className="w-3 h-3" />
-                          )}
-                          {p.name}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-base font-semibold text-slate-900 truncate">{d.alias}</h3>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
+                          <RouterIcon className="w-3 h-3" />
+                          {d.router_name || `路由 #${d.router_id}`}
                         </span>
-                      ))
-                    )}
-                    {policies.length > 3 && (
-                      <span className="text-xs text-slate-400">+{policies.length - 3} 条</span>
-                    )}
+                        {!d.enabled && (
+                          <span className="px-2 py-0.5 rounded text-xs font-medium bg-slate-200 text-slate-600 shrink-0">
+                            已停用（不受控）
+                          </span>
+                        )}
+                        {d.is_protected && (
+                          <span
+                            title="已开启防误锁保护"
+                            className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800 shrink-0"
+                          >
+                            <ShieldAlert className="w-3 h-3" /> 保护
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 font-mono mt-0.5 truncate">
+                        {d.mac} {d.last_ip ? `· ${d.last_ip}` : ''} · 规则：
+                        {d.enabled ? `${activeCount} 生效` : '已停用'} / 共 {policies.length} 条
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
-                  <span className="text-xs text-slate-500">
-                    规则：{d.enabled ? `${activeCount} 生效` : '已停用'} / 共 {policies.length} 条
-                  </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {canManage && (
                       <button
                         onClick={() => handleToggleDevice(d)}
-                        title={d.enabled ? '点击停用设备（规则失效、设备不受控）' : '点击启用设备（规则实时生效）'}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg cursor-pointer transition-colors ${
+                        title={
+                          d.enabled
+                            ? '点击停用设备（规则失效、设备不受控）'
+                            : '点击启用设备（规则实时生效）'
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer transition-colors ${
                           d.enabled
                             ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                             : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
@@ -751,20 +730,19 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     )}
                     <Link
                       to={`/audit-logs?device_id=${d.id}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg"
                     >
                       动态
                     </Link>
-                    <button
-                      onClick={() => {
-                        resetPolicyForm()
-                        setActiveDevice(d)
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"
-                    >
-                      <Sliders className="w-3.5 h-3.5" />
-                      配置规则
-                    </button>
+                    {canManage && (
+                      <button
+                        onClick={() => openCreatePolicyModal(d)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        新增规则
+                      </button>
+                    )}
                     {canManage && (
                       <button
                         onClick={() => handleDeleteDevice(d)}
@@ -776,6 +754,170 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     )}
                   </div>
                 </div>
+
+                {/* Rule Cards Grid (点击卡片即可弹出修改框) */}
+                {policies.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-5 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-sm text-slate-500">该设备暂未配置任何管控规则</span>
+                    {canManage && (
+                      <button
+                        onClick={() => openCreatePolicyModal(d)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        添加第一条规则
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                    {policies.map((p) => {
+                      const liveBadge =
+                        p.policy_type === 'watch_rest' ? formatWatchRestLiveBadge(p) : null
+                      const isBlockMode =
+                        p.policy_type === 'block' ||
+                        parseWatchRestConfig(p.extra_config)?.action_mode === 'block'
+                      return (
+                        <div
+                          key={p.id}
+                          onClick={() => {
+                            if (canManage) openEditPolicyModal(d, p)
+                          }}
+                          title={canManage ? '点击卡片编辑此规则' : undefined}
+                          className={`group rounded-xl border p-4 flex flex-col justify-between gap-3 transition-all ${
+                            !p.enabled
+                              ? 'bg-slate-50 border-slate-200 opacity-75'
+                              : 'bg-slate-50/70 border-slate-200 hover:border-emerald-400 hover:shadow-xs'
+                          } ${canManage ? 'cursor-pointer' : ''}`}
+                        >
+                          <div className="space-y-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium shrink-0 ${
+                                    isBlockMode
+                                      ? 'bg-rose-100 text-rose-700'
+                                      : 'bg-teal-100 text-teal-800'
+                                  }`}
+                                >
+                                  {isBlockMode ? '禁止上网' : '允许上网'}
+                                </span>
+                                <span className="text-sm font-semibold text-slate-900 truncate">
+                                  {p.name}
+                                </span>
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-xs font-medium shrink-0 ${
+                                  p.sync_status === 'synced'
+                                    ? 'bg-emerald-100 text-emerald-700'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {p.sync_status === 'synced' ? '已同步爱快' : '待同步/失败'}
+                              </span>
+                            </div>
+
+                            <p className="text-xs text-slate-600 leading-relaxed">
+                              {formatSchedule(p)}
+                            </p>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {liveBadge && (
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${liveBadge.cls}`}
+                                >
+                                  {liveBadge.text}
+                                </span>
+                              )}
+                              {p.ikuai_tagname && d.router_base_url && (
+                                <a
+                                  href={`${d.router_base_url}/#/macAccessControl`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  title={`点击跳转到爱快管理后台查看规则 ${p.ikuai_tagname}`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
+                                >
+                                  {p.ikuai_tagname}
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </div>
+
+                            {p.sync_error && (
+                              <p
+                                className="text-xs text-rose-600 truncate"
+                                title={p.sync_error}
+                              >
+                                同步异常：{p.sync_error}
+                              </p>
+                            )}
+                          </div>
+
+                          {canManage && (
+                            <div
+                              className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200/70"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePolicy(p)}
+                                title={p.enabled ? '点击暂停规则' : '点击启用规则'}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+                                  p.enabled
+                                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                    : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
+                                }`}
+                              >
+                                <Power className="w-3 h-3" />
+                                {p.enabled ? '已启用' : '已暂停'}
+                              </button>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditPolicyModal(d, p)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  编辑
+                                </button>
+                                {p.policy_type === 'watch_rest' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleResetWatchRest(p)}
+                                    title="重置观看/休息计时并立即恢复"
+                                    className="p-1.5 rounded-lg bg-sky-100 text-sky-800 hover:bg-sky-200 cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {p.sync_status !== 'synced' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSyncPolicy(p)}
+                                    title="重试同步到爱快"
+                                    className="p-1.5 rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer"
+                                  >
+                                    <RefreshCw className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeletePolicy(p)}
+                                  title="删除规则"
+                                  className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             )
           })}
@@ -1018,178 +1160,31 @@ export function DevicesPage({ user }: { user: UserInfo }) {
         </div>
       )}
 
-      {/* Modal 2: Device Policy Configuration */}
-      {activeDevice && (
+      {/* Modal 2: Dedicated Add / Edit Policy Modal */}
+      {activeDevice && canManage && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto">
           <div className="w-full max-w-2xl bg-white rounded-2xl shadow-xl border border-slate-200 p-6 my-8 space-y-5">
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200">
               <div>
                 <h2 className="text-lg font-semibold text-slate-900">
-                  设备规则配置：{activeDevice.alias}
+                  {editingPolicy ? `修改管控规则：${editingPolicy.name}` : '新增管控规则'}
                 </h2>
-                <p className="text-xs text-slate-500 font-mono mt-0.5">
-                  所属路由：{activeDevice.router_name || `#${activeDevice.router_id}`} · MAC：
+                <p className="text-xs text-slate-500 font-mono mt-1">
+                  目标设备：{activeDevice.alias} · 所属路由：
+                  {activeDevice.router_name || `#${activeDevice.router_id}`} · MAC：
                   {activeDevice.mac}
                 </p>
               </div>
               <button
-                onClick={() => setActiveDevice(null)}
+                type="button"
+                onClick={closePolicyModal}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Existing Policies List */}
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-slate-800">
-                已配置规则 ({activeDevice.policies?.length || 0})
-              </h3>
-              {!activeDevice.policies || activeDevice.policies.length === 0 ? (
-                <p className="text-xs text-slate-400 bg-slate-50 rounded-lg p-4 text-center border border-dashed border-slate-200">
-                  该设备暂未配置任何规则，可在下方新增断网或限速规则。
-                </p>
-              ) : (
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {activeDevice.policies.map((p) => {
-                    const liveBadge =
-                      p.policy_type === 'watch_rest' ? formatWatchRestLiveBadge(p) : null
-                    return (
-                    <div
-                      key={p.id}
-                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3"
-                    >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium ${
-                              p.policy_type === 'block' ||
-                              parseWatchRestConfig(p.extra_config)?.action_mode === 'block'
-                                ? 'bg-rose-100 text-rose-700'
-                                : 'bg-teal-100 text-teal-800'
-                            }`}
-                          >
-                            {p.policy_type === 'block' ||
-                            parseWatchRestConfig(p.extra_config)?.action_mode === 'block'
-                              ? '禁止上网'
-                              : '允许上网'}
-                          </span>
-                          <span className="text-sm font-medium text-slate-900">{p.name}</span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                              p.sync_status === 'synced'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {p.sync_status === 'synced' ? '已同步爱快' : '待同步/失败'}
-                          </span>
-                          {p.ikuai_tagname && activeDevice.router_base_url && (
-                            <a
-                              href={`${activeDevice.router_base_url}/#/macAccessControl`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title={`点击跳转到爱快管理后台查看规则 ${p.ikuai_tagname}`}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
-                            >
-                              {p.ikuai_tagname}
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-500">
-                          {formatSchedule(p)}
-                          {p.policy_type === 'qos' &&
-                            ` · 上传 ${p.upload_kbps} Kbps / 下载 ${p.download_kbps} Kbps`}
-                        </p>
-                        {liveBadge && (
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium ${liveBadge.cls}`}
-                          >
-                            {liveBadge.text}
-                          </span>
-                        )}
-                        {p.sync_error && (
-                          <p className="text-[11px] text-rose-600 truncate max-w-md" title={p.sync_error}>
-                            同步异常：{p.sync_error}
-                          </p>
-                        )}
-                      </div>
-
-                      {canManage && (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={() => handleTogglePolicy(p)}
-                            title={p.enabled ? '点击暂停' : '点击启用'}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
-                              p.enabled
-                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
-                            }`}
-                          >
-                            <Power className="w-3 h-3" />
-                            {p.enabled ? '已启用' : '已暂停'}
-                          </button>
-                          <button
-                            onClick={() => startEditPolicy(p)}
-                            title="修改此规则"
-                            className="p-1.5 rounded-lg bg-slate-200 text-slate-700 hover:bg-slate-300 cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          {p.policy_type === 'watch_rest' && (
-                            <button
-                              onClick={() => handleResetWatchRest(p)}
-                              title="重置观看/休息计时并立即恢复"
-                              className="p-1.5 rounded-lg bg-sky-100 text-sky-800 hover:bg-sky-200 cursor-pointer"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {p.sync_status !== 'synced' && (
-                            <button
-                              onClick={() => handleSyncPolicy(p)}
-                              title="重试同步到爱快"
-                              className="p-1.5 rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <button
-                            onClick={() => handleDeletePolicy(p)}
-                            title="删除规则"
-                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )})}
-                </div>
-              )}
-            </div>
-
-            {/* Add / Edit Policy Form */}
-            {canManage && (
-              <form
-                onSubmit={handleSavePolicy}
-                className="border-t border-slate-200 pt-4 space-y-4"
-              >
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-semibold text-slate-800">
-                    {editingPolicy ? `修改规则：${editingPolicy.name}` : '新增管控规则'}
-                  </h3>
-                  {editingPolicy && (
-                    <button
-                      type="button"
-                      onClick={resetPolicyForm}
-                      className="text-sm text-slate-500 hover:text-slate-800 underline cursor-pointer"
-                    >
-                      取消修改，切换为新增
-                    </button>
-                  )}
-                </div>
+            <form onSubmit={handleSavePolicy} className="space-y-4">
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
@@ -1494,15 +1489,13 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                 </div>
 
                 <div className="flex justify-end gap-2.5 pt-1">
-                  {editingPolicy && (
-                    <button
-                      type="button"
-                      onClick={resetPolicyForm}
-                      className="px-4 py-2 text-slate-600 hover:bg-slate-100 text-sm font-medium rounded-lg cursor-pointer"
-                    >
-                      取消
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={closePolicyModal}
+                    className="px-4 py-2 text-slate-600 hover:bg-slate-100 text-sm font-medium rounded-lg cursor-pointer"
+                  >
+                    取消
+                  </button>
                   <button
                     type="submit"
                     disabled={savingPolicy}
@@ -1516,7 +1509,6 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                   </button>
                 </div>
               </form>
-            )}
           </div>
         </div>
       )}
