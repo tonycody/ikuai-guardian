@@ -905,18 +905,30 @@ func (e *WatchRestEngine) enforceOnRouter(
 		return
 	}
 
-	// 3. 爱快侧确实存在该规则：若真实 enabled 状态与期望一致，直接标记 synced 跳过冗余 PATCH
-	if existing.Enabled == shouldBlock {
-		if p.SyncStatus != "synced" || p.SyncError != "" {
+	// 3. 爱快侧确实存在该规则：
+	// 严格遵循“状态变化触发”原则：仅当系统期望通断状态相对上次本系统下发状态发生变化（或服务启动首次同步）时才发 PATCH；
+	// 同一状态持续期间尊重用户在爱快后台的手动开关干预，绝不在 3 分钟对账时强行覆盖回去。
+	prev, known := e.lastEnf[p.ID]
+	if known && prev == shouldBlock {
+		if p.IkuaiRuleID != existing.ID || p.SyncStatus != "synced" || p.SyncError != "" {
+			p.IkuaiRuleID = existing.ID
 			p.SyncStatus = "synced"
 			p.SyncError = ""
 			_ = e.db.Save(p).Error
 		}
+		return
+	}
+
+	// 4. 首次同步或规则状态发生真实切换：若爱快侧已与目标一致则仅更新缓存，否则下发 PATCH
+	if existing.Enabled == shouldBlock {
+		p.IkuaiRuleID = existing.ID
+		p.SyncStatus = "synced"
+		p.SyncError = ""
+		_ = e.db.Save(p).Error
 		e.lastEnf[p.ID] = shouldBlock
 		return
 	}
 
-	// 4. 状态不一致，执行 PATCH 同步
 	if err := client.ToggleMacRule(ctx, existing.ID, shouldBlock); err != nil {
 		p.SyncStatus = "failed"
 		p.SyncError = err.Error()
