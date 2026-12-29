@@ -18,7 +18,7 @@ FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS backend-builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
-ARG VERSION=dev
+ARG VERSION=0.1.0
 ARG COMMIT=none
 
 WORKDIR /src/backend
@@ -59,8 +59,8 @@ USER guardian
 
 ENV TZ=Asia/Shanghai \
     IG_ADDR=:8080 \
-    IG_DB_DRIVER=sqlite \
     IG_DB_DSN=/app/data/ikuai-guardian.db \
+    IG_DEFAULT_ADMIN_USER=admin \
     IG_LOG_LEVEL=info
 
 EXPOSE 8080

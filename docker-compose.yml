@@ -1,6 +1,6 @@
 services:
   ikuai-guardian:
-    image: ghcr.io/${GHCR_OWNER:-tonycody}/ikuai-guardian:${IMAGE_TAG:-latest}
+    image: ghcr.io/tonycody/ikuai-guardian:${IMAGE_TAG:-latest}
     container_name: ikuai-guardian
     restart: unless-stopped
     ports:
@@ -8,10 +8,9 @@ services:
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       IG_ADDR: ":8080"
-      IG_DB_DRIVER: ${IG_DB_DRIVER:-sqlite}
       IG_DB_DSN: ${IG_DB_DSN:-/app/data/ikuai-guardian.db}
       IG_DEFAULT_ADMIN_USER: ${IG_DEFAULT_ADMIN_USER:-admin}
-      IG_SECRET_KEY: ${IG_SECRET_KEY:-change-me-to-a-strong-32-byte-secret-key}
+      IG_SECRET_KEY: ${IG_SECRET_KEY:-}
       IG_LOG_LEVEL: ${IG_LOG_LEVEL:-info}
     volumes:
       - ./data:/app/data
