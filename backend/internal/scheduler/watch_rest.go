@@ -26,6 +26,9 @@ func IsHoliday(now time.Time, overrides map[string]string) bool {
 
 // normalizeWatchRestConfig 规范化配置并向后兼容旧字段。
 func normalizeWatchRestConfig(cfg domain.WatchRestConfig) domain.WatchRestConfig {
+	if cfg.ActionMode == "" {
+		cfg.ActionMode = "allow"
+	}
 	if !cfg.ApplyWorkday && !cfg.ApplyHoliday && !cfg.ApplyCustomRange {
 		switch cfg.DateScope {
 		case "holiday":
@@ -55,11 +58,15 @@ func normalizeWatchRestConfig(cfg domain.WatchRestConfig) domain.WatchRestConfig
 	if cfg.EndTime == "" && cfg.HolidayEnd != "" {
 		cfg.EndTime = cfg.HolidayEnd
 	}
+	// 旧版数据未设置 cycle_enabled，但配置了 watch_limit_min > 0 时默认视为开启计时循环
+	if !cfg.CycleEnabled && cfg.WatchLimitMin > 0 && cfg.ActionMode == "allow" && (cfg.DateScope != "" || cfg.BlockWorkdays || cfg.HolidayStart != "") {
+		cfg.CycleEnabled = true
+	}
 	return cfg
 }
 
-// isDateAllowed 判断某一天是否命中已勾选的适用日期（工作日 / 节假日 / 自定义日期区间）。
-func isDateAllowed(day time.Time, cfg domain.WatchRestConfig, isHoliday bool) bool {
+// isDateMatched 判断某一天是否命中已勾选的适用日期（工作日 / 节假日 / 自定义日期区间）。
+func isDateMatched(day time.Time, cfg domain.WatchRestConfig, isHoliday bool) bool {
 	cfg = normalizeWatchRestConfig(cfg)
 	if !isHoliday && cfg.ApplyWorkday {
 		return true
@@ -78,25 +85,41 @@ func isDateAllowed(day time.Time, cfg domain.WatchRestConfig, isHoliday bool) bo
 	return false
 }
 
-// IsInAllowedWindow 判断当前时刻是否处于允许使用的日期与时间窗口内。
-func IsInAllowedWindow(now time.Time, cfg domain.WatchRestConfig, isHoliday bool) bool {
+// isMatchedRuleWindow 判断当前时刻是否命中规则配置的「日期 + 时段」。
+func isMatchedRuleWindow(now time.Time, cfg domain.WatchRestConfig, isHoliday bool) bool {
 	cfg = normalizeWatchRestConfig(cfg)
-	if !isDateAllowed(now, cfg, isHoliday) {
-		return false
-	}
 	if cfg.AllDay {
-		return true
+		return isDateMatched(now, cfg, isHoliday)
 	}
 	start := strings.TrimSpace(cfg.StartTime)
 	end := strings.TrimSpace(cfg.EndTime)
 	if start == "" || end == "" {
-		return true
+		return isDateMatched(now, cfg, isHoliday)
 	}
 	hhmm := now.Format("15:04")
 	if start <= end {
-		return hhmm >= start && hhmm <= end
+		return isDateMatched(now, cfg, isHoliday) && hhmm >= start && hhmm <= end
 	}
-	return hhmm >= start || hhmm <= end
+	// 跨午夜时段（如 22:00 ~ 07:00）
+	if hhmm >= start {
+		return isDateMatched(now, cfg, isHoliday)
+	}
+	if hhmm <= end {
+		return isDateMatched(now.AddDate(0, 0, -1), cfg, isHoliday)
+	}
+	return false
+}
+
+// IsInAllowedWindow 判断当前时刻设备是否处于「允许上网」状态：
+// - allow 模式（默认断网）：命中配置的日期+时段时允许上网；
+// - block 模式（默认有网）：命中配置的日期+时段时禁止上网，其余时间允许上网。
+func IsInAllowedWindow(now time.Time, cfg domain.WatchRestConfig, isHoliday bool) bool {
+	cfg = normalizeWatchRestConfig(cfg)
+	matched := isMatchedRuleWindow(now, cfg, isHoliday)
+	if cfg.ActionMode == "block" {
+		return !matched
+	}
+	return matched
 }
 
 // EvaluateWatchRestStep 执行单次状态机推进，返回当前是否应对设备实施断网（shouldBlock）。
@@ -153,13 +176,16 @@ func EvaluateWatchRestStep(
 		state.RestUntil = nil
 	}
 
-	// 若未配置单次观看时长上限（<=0），仅做窗口放行
-	if cfg.WatchLimitMin <= 0 {
+	// 若未开启计时循环（或单次时长 <= 0），仅做日期/时段放行
+	cfg = normalizeWatchRestConfig(cfg)
+	if !cfg.CycleEnabled || cfg.WatchLimitMin <= 0 {
 		if isActive {
 			state.State = "watching"
 		} else {
 			state.State = "idle"
 		}
+		state.AccumulatedWatchSec = 0
+		state.AccumulatedIdleSec = 0
 		return false
 	}
 
@@ -441,6 +467,30 @@ func (e *WatchRestEngine) recordExecutionEvent(
 
 func nextAllowedWindowStart(now time.Time, cfg domain.WatchRestConfig, overrides map[string]string) *time.Time {
 	cfg = normalizeWatchRestConfig(cfg)
+	if cfg.ActionMode == "block" {
+		// 禁止上网模式：当前处于禁止时段，下次恢复上网时间为本禁止时段的结束时间
+		if !cfg.AllDay && strings.TrimSpace(cfg.EndTime) != "" {
+			var eh, em int
+			if _, err := fmt.Sscanf(strings.TrimSpace(cfg.EndTime), "%d:%d", &eh, &em); err == nil {
+				cand := time.Date(now.Year(), now.Month(), now.Day(), eh, em, 0, 0, now.Location())
+				if !cand.After(now) {
+					cand = cand.AddDate(0, 0, 1)
+				}
+				return &cand
+			}
+		}
+		// 全天禁止时，寻找下一个不被禁止的日期的 00:00
+		for offset := 1; offset <= 30; offset++ {
+			day := now.AddDate(0, 0, offset)
+			if !isDateMatched(day, cfg, IsHoliday(day, overrides)) {
+				cand := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
+				return &cand
+			}
+		}
+		return nil
+	}
+
+	// 允许上网模式：寻找下一个适用日期的 StartTime
 	startHHMM := "00:00"
 	if !cfg.AllDay && strings.TrimSpace(cfg.StartTime) != "" {
 		startHHMM = strings.TrimSpace(cfg.StartTime)
@@ -450,8 +500,7 @@ func nextAllowedWindowStart(now time.Time, cfg domain.WatchRestConfig, overrides
 
 	for offset := 0; offset <= 30; offset++ {
 		day := now.AddDate(0, 0, offset)
-		isHol := IsHoliday(day, overrides)
-		if !isDateAllowed(day, cfg, isHol) {
+		if !isDateMatched(day, cfg, IsHoliday(day, overrides)) {
 			continue
 		}
 		candidate := time.Date(day.Year(), day.Month(), day.Day(), sh, sm, 0, 0, day.Location())
@@ -464,23 +513,42 @@ func nextAllowedWindowStart(now time.Time, cfg domain.WatchRestConfig, overrides
 
 func nextWindowEndHint(now time.Time, cfg domain.WatchRestConfig) (*time.Time, string) {
 	cfg = normalizeWatchRestConfig(cfg)
+	cycleHint := ""
+	if cfg.CycleEnabled && cfg.WatchLimitMin > 0 {
+		cycleHint = fmt.Sprintf("累计使用满 %d 分钟触发 %d 分钟强制休息", cfg.WatchLimitMin, cfg.RestDurationMin)
+	}
+
+	if cfg.ActionMode == "block" {
+		if !cfg.AllDay && strings.TrimSpace(cfg.StartTime) != "" {
+			var sh, sm int
+			if _, err := fmt.Sscanf(strings.TrimSpace(cfg.StartTime), "%d:%d", &sh, &sm); err == nil {
+				startT := time.Date(now.Year(), now.Month(), now.Day(), sh, sm, 0, 0, now.Location())
+				if startT.After(now) {
+					desc := fmt.Sprintf("预计今日 %s 进入禁止上网时段", startT.Format("15:04"))
+					if cycleHint != "" {
+						desc = cycleHint + "；" + desc
+					}
+					return &startT, desc
+				}
+			}
+		}
+		return nil, cycleHint
+	}
+
 	if !cfg.AllDay && strings.TrimSpace(cfg.EndTime) != "" {
 		var eh, em int
 		if _, err := fmt.Sscanf(strings.TrimSpace(cfg.EndTime), "%d:%d", &eh, &em); err == nil {
 			endT := time.Date(now.Year(), now.Month(), now.Day(), eh, em, 0, 0, now.Location())
 			if endT.After(now) {
 				desc := fmt.Sprintf("预计今日 %s 结束允许时段并断网", endT.Format("15:04"))
-				if cfg.WatchLimitMin > 0 {
-					desc = fmt.Sprintf("观看满 %d 分钟触发休息；%s", cfg.WatchLimitMin, desc)
+				if cycleHint != "" {
+					desc = cycleHint + "；" + desc
 				}
 				return &endT, desc
 			}
 		}
 	}
-	if cfg.WatchLimitMin > 0 {
-		return nil, fmt.Sprintf("累计观看满 %d 分钟后自动触发 %d 分钟强制休息", cfg.WatchLimitMin, cfg.RestDurationMin)
-	}
-	return nil, ""
+	return nil, cycleHint
 }
 
 func (e *WatchRestEngine) enforceOnRouter(

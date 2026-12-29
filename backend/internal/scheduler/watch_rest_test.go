@@ -19,10 +19,12 @@ func advanceMinutes(state *domain.WatchRestState, cfg domain.WatchRestConfig, st
 
 func TestWatchRest_WorkdayBlockedAndHolidayWindow(t *testing.T) {
 	cfg := domain.WatchRestConfig{
-		BlockWorkdays:   true,
-		HolidayAllDay:   false,
-		HolidayStart:    "07:00",
-		HolidayEnd:      "21:00",
+		ActionMode:      "allow",
+		ApplyHoliday:    true,
+		AllDay:          false,
+		StartTime:       "07:00",
+		EndTime:         "21:00",
+		CycleEnabled:    true,
 		WatchLimitMin:   40,
 		RestDurationMin: 15,
 	}
@@ -60,10 +62,12 @@ func TestWatchRest_AccumulateWhenOffLessThanRest(t *testing.T) {
 	// 场景：可看 40 分钟、休 15 分钟。
 	// 看 20 分钟 -> 关电视 5 分钟(<15m) -> 再看 20 分钟 -> 累加达 40 分钟触发 15 分钟强制休息 -> 15 分钟后恢复
 	cfg := domain.WatchRestConfig{
-		BlockWorkdays:   true,
-		HolidayAllDay:   false,
-		HolidayStart:    "07:00",
-		HolidayEnd:      "21:00",
+		ActionMode:      "allow",
+		ApplyHoliday:    true,
+		AllDay:          false,
+		StartTime:       "07:00",
+		EndTime:         "21:00",
+		CycleEnabled:    true,
 		WatchLimitMin:   40,
 		RestDurationMin: 15,
 	}
@@ -111,8 +115,10 @@ func TestWatchRest_AccumulateWhenOffLessThanRest(t *testing.T) {
 func TestWatchRest_ResetWhenOffReachesRestDuration(t *testing.T) {
 	// 场景：看 20 分钟 -> 关电视 >= 15 分钟 -> 再打开观看，时间应从头计算，再看 20 分钟不会触发休息
 	cfg := domain.WatchRestConfig{
-		BlockWorkdays:   true,
-		HolidayAllDay:   true,
+		ActionMode:      "allow",
+		ApplyHoliday:    true,
+		AllDay:          true,
+		CycleEnabled:    true,
 		WatchLimitMin:   40,
 		RestDurationMin: 15,
 	}
@@ -187,5 +193,26 @@ func TestWatchRest_DateScopesAndCustomRange(t *testing.T) {
 	}
 	if !IsInAllowedWindow(autumnWeekend, comboCfg, true) {
 		t.Fatal("expected autumn weekend allowed by apply_holiday")
+	}
+
+	// 4. 禁止上网模式（block）：默认有网，工作日 22:00~次日 07:00 禁止上网
+	curfewCfg := domain.WatchRestConfig{
+		ActionMode:   "block",
+		ApplyWorkday: true,
+		AllDay:       false,
+		StartTime:    "22:00",
+		EndTime:      "07:00",
+	}
+	wedNight := time.Date(2026, 12, 30, 22, 30, 0, 0, time.Local)
+	wedAfternoon := time.Date(2026, 12, 30, 15, 0, 0, 0, time.Local)
+	satNight := time.Date(2026, 12, 26, 22, 30, 0, 0, time.Local)
+	if IsInAllowedWindow(wedNight, curfewCfg, false) {
+		t.Fatal("expected workday 22:30 blocked in block mode")
+	}
+	if !IsInAllowedWindow(wedAfternoon, curfewCfg, false) {
+		t.Fatal("expected workday 15:00 allowed in block mode")
+	}
+	if !IsInAllowedWindow(satNight, curfewCfg, true) {
+		t.Fatal("expected holiday 22:30 allowed when block mode only applies to workdays")
 	}
 }

@@ -68,7 +68,7 @@ function parseWatchRestConfig(raw?: string): WatchRestConfig | null {
 
 function formatWatchRestSummary(p: ControlPolicy) {
   const cfg = parseWatchRestConfig(p.extra_config)
-  if (!cfg) return '观影休息规则'
+  if (!cfg) return '上网控制规则'
   const scopes: string[] = []
   const hasNewFlags = cfg.apply_workday || cfg.apply_holiday || cfg.apply_custom_range
   if (hasNewFlags) {
@@ -83,14 +83,16 @@ function formatWatchRestSummary(p: ControlPolicy) {
     else scopes.push('工作日+节假日')
   }
 
-  const parts: string[] = [scopes.join(' + ')]
+  const modeLabel = cfg.action_mode === 'block' ? '禁止上网' : '允许上网'
   const isAllDay = hasNewFlags || cfg.date_scope ? cfg.all_day : !!cfg.holiday_all_day
   const st = cfg.start_time || cfg.holiday_start || '07:00'
   const et = cfg.end_time || cfg.holiday_end || '21:00'
-  parts.push(isAllDay ? '全天可用' : `${st}~${et} 可用`)
+  const timePart = isAllDay ? `全天${modeLabel}` : `${st}~${et} ${modeLabel}`
 
-  if (cfg.watch_limit_min > 0) {
-    parts.push(`看 ${cfg.watch_limit_min} 分钟休 ${cfg.rest_duration_min} 分钟`)
+  const parts: string[] = [scopes.join(' + '), timePart]
+  const cycleOn = cfg.cycle_enabled ?? cfg.watch_limit_min > 0
+  if (cycleOn && cfg.watch_limit_min > 0) {
+    parts.push(`用 ${cfg.watch_limit_min} 分休 ${cfg.rest_duration_min} 分`)
   }
   return parts.join(' · ')
 }
@@ -101,16 +103,19 @@ function formatWatchRestLiveBadge(p: ControlPolicy) {
   if (!st || !cfg) return null
   const watchMin = Math.floor(st.accumulated_watch_sec / 60)
   const idleMin = Math.floor(st.accumulated_idle_sec / 60)
+  const cycleOn = cfg.cycle_enabled ?? cfg.watch_limit_min > 0
   switch (st.state) {
     case 'watching':
       return {
         cls: 'bg-emerald-100 text-emerald-800',
-        text: `观看中：已看 ${watchMin}/${cfg.watch_limit_min} 分钟`,
+        text: cycleOn
+          ? `使用中：已用 ${watchMin}/${cfg.watch_limit_min} 分钟`
+          : '允许上网中（在线活跃）',
       }
     case 'paused':
       return {
         cls: 'bg-amber-100 text-amber-800',
-        text: `暂停中：已看 ${watchMin}/${cfg.watch_limit_min} 分 · 已关机 ${idleMin}/${cfg.rest_duration_min} 分`,
+        text: `暂停中：已用 ${watchMin}/${cfg.watch_limit_min} 分 · 已离线 ${idleMin}/${cfg.rest_duration_min} 分`,
       }
     case 'resting': {
       const until = st.rest_until ? new Date(st.rest_until).toLocaleTimeString() : ''
@@ -120,9 +125,12 @@ function formatWatchRestLiveBadge(p: ControlPolicy) {
       }
     }
     case 'blocked_window':
-      return { cls: 'bg-slate-200 text-slate-700', text: '非允许时段（已断网）' }
+      return { cls: 'bg-slate-200 text-slate-700', text: '当前禁止上网（已断网）' }
     default:
-      return { cls: 'bg-slate-100 text-slate-600', text: '空闲待机（0 分钟）' }
+      return {
+        cls: 'bg-slate-100 text-slate-600',
+        text: cycleOn ? '允许上网 · 空闲待机（0 分钟）' : '允许上网 · 空闲待机',
+      }
   }
 }
 
@@ -163,15 +171,10 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [isOnline, setIsOnline] = useState(false)
   const [creatingDevice, setCreatingDevice] = useState(false)
 
-  // Policy Management Modal for a specific Device
+  // Policy Management Modal for a specific Device (统一四段式规则配置)
   const [activeDevice, setActiveDevice] = useState<ManagedDevice | null>(null)
   const [policyName, setPolicyName] = useState('')
-  const [policyType, setPolicyType] = useState<'block' | 'watch_rest'>('watch_rest')
-  const [scheduleType, setScheduleType] = useState<'always' | 'weekly' | 'date'>('weekly')
-  const [selectedWeekdays, setSelectedWeekdays] = useState<string[]>(['1', '2', '3', '4', '5'])
-  const [startTime, setStartTime] = useState('22:00')
-  const [endTime, setEndTime] = useState('07:00')
-  // Watch-Rest (TV Mode) fields
+  const [actionMode, setActionMode] = useState<'allow' | 'block'>('allow')
   const [wrApplyWorkday, setWrApplyWorkday] = useState(false)
   const [wrApplyHoliday, setWrApplyHoliday] = useState(true)
   const [wrApplyCustomRange, setWrApplyCustomRange] = useState(false)
@@ -180,6 +183,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [wrAllDay, setWrAllDay] = useState(false)
   const [wrStartTime, setWrStartTime] = useState('07:00')
   const [wrEndTime, setWrEndTime] = useState('21:00')
+  const [cycleEnabled, setCycleEnabled] = useState(true)
   const [watchLimitMin, setWatchLimitMin] = useState(40)
   const [restDurationMin, setRestDurationMin] = useState(15)
   const [activeThresholdKBps, setActiveThresholdKBps] = useState(50)
@@ -359,12 +363,6 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     }
   }
 
-  const toggleWeekday = (code: string) => {
-    setSelectedWeekdays((prev) =>
-      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code].sort(),
-    )
-  }
-
   const handleCreatePolicy = async (e: FormEvent) => {
     e.preventDefault()
     if (!activeDevice) return
@@ -375,28 +373,23 @@ export function DevicesPage({ user }: { user: UserInfo }) {
         method: 'POST',
         body: JSON.stringify({
           name: policyName,
-          policy_type: policyType,
-          schedule_type: scheduleType,
-          weekdays: selectedWeekdays.join('') || '1234567',
-          start_time: startTime,
-          end_time: endTime,
+          policy_type: 'watch_rest',
           enabled: true,
-          watch_rest_config:
-            policyType === 'watch_rest'
-              ? {
-                  apply_workday: wrApplyWorkday,
-                  apply_holiday: wrApplyHoliday,
-                  apply_custom_range: wrApplyCustomRange,
-                  date_start: wrApplyCustomRange ? wrDateStart : '',
-                  date_end: wrApplyCustomRange ? wrDateEnd : '',
-                  all_day: wrAllDay,
-                  start_time: wrStartTime,
-                  end_time: wrEndTime,
-                  watch_limit_min: Number(watchLimitMin),
-                  rest_duration_min: Number(restDurationMin),
-                  active_threshold_kbps: Number(activeThresholdKBps),
-                }
-              : undefined,
+          watch_rest_config: {
+            action_mode: actionMode,
+            apply_workday: wrApplyWorkday,
+            apply_holiday: wrApplyHoliday,
+            apply_custom_range: wrApplyCustomRange,
+            date_start: wrApplyCustomRange ? wrDateStart : '',
+            date_end: wrApplyCustomRange ? wrDateEnd : '',
+            all_day: wrAllDay,
+            start_time: wrStartTime,
+            end_time: wrEndTime,
+            cycle_enabled: cycleEnabled,
+            watch_limit_min: cycleEnabled ? Number(watchLimitMin) : 0,
+            rest_duration_min: cycleEnabled ? Number(restDurationMin) : 15,
+            active_threshold_kbps: cycleEnabled ? Number(activeThresholdKBps) : 0,
+          },
         }),
       })
       setPolicyName('')
@@ -1006,18 +999,16 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                         <div className="flex items-center gap-2 flex-wrap">
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium ${
-                              p.policy_type === 'block'
+                              p.policy_type === 'block' ||
+                              parseWatchRestConfig(p.extra_config)?.action_mode === 'block'
                                 ? 'bg-rose-100 text-rose-700'
-                                : p.policy_type === 'qos'
-                                  ? 'bg-indigo-100 text-indigo-700'
-                                  : 'bg-teal-100 text-teal-800'
+                                : 'bg-teal-100 text-teal-800'
                             }`}
                           >
-                            {p.policy_type === 'block'
+                            {p.policy_type === 'block' ||
+                            parseWatchRestConfig(p.extra_config)?.action_mode === 'block'
                               ? '禁止上网'
-                              : p.policy_type === 'qos'
-                                ? '带宽限速'
-                                : '观影休息'}
+                              : '允许上网'}
                           </span>
                           <span className="text-sm font-medium text-slate-900">{p.name}</span>
                           <span
@@ -1106,29 +1097,37 @@ export function DevicesPage({ user }: { user: UserInfo }) {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">规则类型</label>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">控制模式</label>
                     <div className="flex rounded-lg border border-slate-300 overflow-hidden text-xs">
                       <button
                         type="button"
-                        onClick={() => setPolicyType('watch_rest')}
+                        onClick={() => {
+                          setActionMode('allow')
+                          setWrStartTime('07:00')
+                          setWrEndTime('21:00')
+                        }}
                         className={`flex-1 py-2 font-medium cursor-pointer ${
-                          policyType === 'watch_rest'
+                          actionMode === 'allow'
                             ? 'bg-teal-600 text-white'
                             : 'bg-white text-slate-600'
                         }`}
                       >
-                        观影休息（电视）
+                        允许上网（默认断网）
                       </button>
                       <button
                         type="button"
-                        onClick={() => setPolicyType('block')}
+                        onClick={() => {
+                          setActionMode('block')
+                          setWrStartTime('22:00')
+                          setWrEndTime('07:00')
+                        }}
                         className={`flex-1 py-2 font-medium cursor-pointer ${
-                          policyType === 'block'
+                          actionMode === 'block'
                             ? 'bg-rose-600 text-white'
                             : 'bg-white text-slate-600'
                         }`}
                       >
-                        时段断网
+                        禁止上网（默认有网）
                       </button>
                     </div>
                   </div>
@@ -1141,297 +1140,200 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       value={policyName}
                       onChange={(e) => setPolicyName(e.target.value)}
                       placeholder={
-                        policyType === 'watch_rest' ? '例如：小米电视护眼模式' : '例如：工作日夜间宵禁'
+                        actionMode === 'allow' ? '例如：节假日限时上网' : '例如：工作日夜间断网'
                       }
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                     />
                   </div>
                 </div>
 
-                {policyType === 'watch_rest' && (
-                  <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3.5 text-xs">
-                    {/* Step 1: 适用日期勾选（工作日 / 节假日 / 自定义） */}
-                    <div className="space-y-2">
-                      <label className="block font-semibold text-slate-800">
-                        1. 适用日期（勾选生效日期，未勾选日期自动禁止使用）
+                <div
+                  className={`rounded-xl border p-4 space-y-3.5 text-xs ${
+                    actionMode === 'allow'
+                      ? 'border-teal-200 bg-teal-50/40'
+                      : 'border-rose-200 bg-rose-50/40'
+                  }`}
+                >
+                  <p className="text-[11px] text-slate-600">
+                    {actionMode === 'allow'
+                      ? '当前为「允许上网模式」：设备默认保持断网，仅在下方勾选的日期与时段内允许上网。'
+                      : '当前为「禁止上网模式」：设备默认保持有网，仅在下方勾选的日期与时段内禁止上网（支持跨午夜如 22:00 ~ 07:00）。'}
+                  </p>
+
+                  {/* 1. 日期范围 */}
+                  <div className="space-y-2 pt-1 border-t border-slate-200/70">
+                    <label className="block font-semibold text-slate-800">
+                      1. 适用日期（可多选，自动对接中国法定节假日与调休表）
+                    </label>
+                    <div className="flex flex-wrap items-center gap-4">
+                      <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={wrApplyWorkday}
+                          onChange={(e) => setWrApplyWorkday(e.target.checked)}
+                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        />
+                        工作日
                       </label>
-                      <div className="flex flex-wrap items-center gap-4">
-                        <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+                      <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={wrApplyHoliday}
+                          onChange={(e) => setWrApplyHoliday(e.target.checked)}
+                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        />
+                        节假日
+                      </label>
+                      <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={wrApplyCustomRange}
+                          onChange={(e) => setWrApplyCustomRange(e.target.checked)}
+                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        />
+                        自定义日期区间
+                      </label>
+                    </div>
+                    {wrApplyCustomRange && (
+                      <div className="grid grid-cols-2 gap-3 pt-1">
+                        <div>
+                          <label className="block text-[11px] text-slate-500 mb-1">开始日期</label>
                           <input
-                            type="checkbox"
-                            checked={wrApplyWorkday}
-                            onChange={(e) => setWrApplyWorkday(e.target.checked)}
-                            className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                            type="date"
+                            required
+                            value={wrDateStart}
+                            onChange={(e) => setWrDateStart(e.target.value)}
+                            className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
                           />
-                          工作日
-                        </label>
-                        <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={wrApplyHoliday}
-                            onChange={(e) => setWrApplyHoliday(e.target.checked)}
-                            className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                          />
-                          节假日
-                        </label>
-                        <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={wrApplyCustomRange}
-                            onChange={(e) => setWrApplyCustomRange(e.target.checked)}
-                            className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                          />
-                          自定义日期区间
-                        </label>
-                      </div>
-                      {wrApplyCustomRange && (
-                        <div className="grid grid-cols-2 gap-3 pt-1">
-                          <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">开始日期</label>
-                            <input
-                              type="date"
-                              required
-                              value={wrDateStart}
-                              onChange={(e) => setWrDateStart(e.target.value)}
-                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">结束日期</label>
-                            <input
-                              type="date"
-                              required
-                              value={wrDateEnd}
-                              onChange={(e) => setWrDateEnd(e.target.value)}
-                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
-                            />
-                          </div>
                         </div>
-                      )}
-                    </div>
-
-                    {/* Step 2: 可用时段 */}
-                    <div className="space-y-2 pt-2 border-t border-teal-200/70">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-slate-800">2. 可用时间段：</span>
-                        <button
-                          type="button"
-                          onClick={() => setWrAllDay(true)}
-                          className={`px-3 py-1 rounded-md border font-medium cursor-pointer ${
-                            wrAllDay
-                              ? 'bg-teal-600 text-white border-teal-600'
-                              : 'bg-white text-slate-600 border-slate-300'
-                          }`}
-                        >
-                          全天可用
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setWrAllDay(false)}
-                          className={`px-3 py-1 rounded-md border font-medium cursor-pointer ${
-                            !wrAllDay
-                              ? 'bg-teal-600 text-white border-teal-600'
-                              : 'bg-white text-slate-600 border-slate-300'
-                          }`}
-                        >
-                          指定时间段
-                        </button>
-                      </div>
-                      {!wrAllDay && (
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">允许开始时间</label>
-                            <input
-                              type="time"
-                              value={wrStartTime}
-                              onChange={(e) => setWrStartTime(e.target.value)}
-                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">允许结束时间</label>
-                            <input
-                              type="time"
-                              value={wrEndTime}
-                              onChange={(e) => setWrEndTime(e.target.value)}
-                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
-                            />
-                          </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-500 mb-1">结束日期</label>
+                          <input
+                            type="date"
+                            required
+                            value={wrDateEnd}
+                            onChange={(e) => setWrDateEnd(e.target.value)}
+                            className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                          />
                         </div>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                          单次可观看时长（分钟）
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={watchLimitMin}
-                          onChange={(e) => setWatchLimitMin(Number(e.target.value))}
-                          className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
-                        />
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                          强制休息 / 清零时长（分钟）
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          value={restDurationMin}
-                          onChange={(e) => setRestDurationMin(Number(e.target.value))}
-                          className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                          活跃观看流量阈值 (KB/s)
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={activeThresholdKBps}
-                          onChange={(e) => setActiveThresholdKBps(Number(e.target.value))}
-                          className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
-                        />
-                      </div>
-                    </div>
-                    <p className="text-[11px] text-teal-800 leading-relaxed">
-                      逻辑说明：累计观看满 {watchLimitMin} 分钟后自动断网休息 {restDurationMin}{' '}
-                      分钟；中途关机不足 {restDurationMin} 分钟再开将继续累加观看时长，关机达到或超过{' '}
-                      {restDurationMin} 分钟再开则观看时长自动清零从头计算。流量阈值用于区分电视播放视频与待机心跳（填 0 表示只要在线即计时）。
-                    </p>
+                    )}
                   </div>
-                )}
 
-                {/* Time Schedule Selector (for block rules) */}
-                {policyType !== 'watch_rest' && (
-                <div className="space-y-2.5">
-                  <label className="block text-xs font-medium text-slate-700">生效时间周期</label>
-                  <div className="flex gap-2 text-xs">
-                    {[
-                      { v: 'always', l: '全天生效' },
-                      { v: 'weekly', l: '按星期周期' },
-                      { v: 'date', l: '指定日期区间' },
-                    ].map((opt) => (
+                  {/* 2. 当天时段 */}
+                  <div className="space-y-2 pt-2 border-t border-slate-200/70">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-slate-800">
+                        2. {actionMode === 'allow' ? '允许上网时段' : '禁止上网时段'}：
+                      </span>
                       <button
-                        key={opt.v}
                         type="button"
-                        onClick={() => {
-                          setScheduleType(opt.v as 'always' | 'weekly' | 'date')
-                          if (opt.v === 'date') {
-                            setStartTime('2026-07-01T00:00')
-                            setEndTime('2026-08-31T23:59')
-                          } else if (opt.v === 'weekly') {
-                            setStartTime('22:00')
-                            setEndTime('07:00')
-                          }
-                        }}
-                        className={`px-3 py-1.5 rounded-lg font-medium border cursor-pointer ${
-                          scheduleType === opt.v
+                        onClick={() => setWrAllDay(true)}
+                        className={`px-3 py-1 rounded-md border font-medium cursor-pointer ${
+                          wrAllDay
                             ? 'bg-slate-900 text-white border-slate-900'
                             : 'bg-white text-slate-600 border-slate-300'
                         }`}
                       >
-                        {opt.l}
+                        全天
                       </button>
-                    ))}
-                  </div>
-
-                  {scheduleType === 'weekly' && (
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {WEEKDAY_OPTIONS.map((w) => {
-                          const active = selectedWeekdays.includes(w.code)
-                          return (
-                            <button
-                              key={w.code}
-                              type="button"
-                              onClick={() => toggleWeekday(w.code)}
-                              className={`w-8 h-8 rounded-lg text-xs font-medium cursor-pointer ${
-                                active
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                              }`}
-                            >
-                              {w.label}
-                            </button>
-                          )
-                        })}
-                        <button
-                          type="button"
-                          onClick={() => setSelectedWeekdays(['1', '2', '3', '4', '5'])}
-                          className="ml-2 text-xs text-emerald-700 hover:underline cursor-pointer"
-                        >
-                          工作日
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedWeekdays(['6', '7'])}
-                          className="text-xs text-emerald-700 hover:underline cursor-pointer"
-                        >
-                          周末
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedWeekdays(['1', '2', '3', '4', '5', '6', '7'])}
-                          className="text-xs text-emerald-700 hover:underline cursor-pointer"
-                        >
-                          每天
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setWrAllDay(false)}
+                        className={`px-3 py-1 rounded-md border font-medium cursor-pointer ${
+                          !wrAllDay
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-300'
+                        }`}
+                      >
+                        指定时间段
+                      </button>
+                    </div>
+                    {!wrAllDay && (
                       <div className="grid grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-[11px] text-slate-500 mb-1">
-                            开始时间（支持跨午夜，如 22:00 - 07:00）
-                          </label>
+                          <label className="block text-[11px] text-slate-500 mb-1">开始时间</label>
                           <input
                             type="time"
-                            value={startTime}
-                            onChange={(e) => setStartTime(e.target.value)}
-                            className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-mono"
+                            value={wrStartTime}
+                            onChange={(e) => setWrStartTime(e.target.value)}
+                            className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
                           />
                         </div>
                         <div>
                           <label className="block text-[11px] text-slate-500 mb-1">结束时间</label>
                           <input
                             type="time"
-                            value={endTime}
-                            onChange={(e) => setEndTime(e.target.value)}
-                            className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-mono"
+                            value={wrEndTime}
+                            onChange={(e) => setWrEndTime(e.target.value)}
+                            className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
                           />
                         </div>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
 
-                  {scheduleType === 'date' && (
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] text-slate-500 mb-1">开始日期时间</label>
-                        <input
-                          type="datetime-local"
-                          value={startTime}
-                          onChange={(e) => setStartTime(e.target.value)}
-                          className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-500 mb-1">结束日期时间</label>
-                        <input
-                          type="datetime-local"
-                          value={endTime}
-                          onChange={(e) => setEndTime(e.target.value)}
-                          className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-mono"
-                        />
-                      </div>
-                    </div>
-                  )}
+                  {/* 3. 使用计时循环（可选开关） */}
+                  <div className="space-y-2.5 pt-2 border-t border-slate-200/70">
+                    <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={cycleEnabled}
+                        onChange={(e) => setCycleEnabled(e.target.checked)}
+                        className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                      />
+                      3. 开启使用计时循环（允许上网期间自动执行「用满休息」）
+                    </label>
+
+                    {cycleEnabled && (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                              单次可用时长（分钟）
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={watchLimitMin}
+                              onChange={(e) => setWatchLimitMin(Number(e.target.value))}
+                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                              强制休息 / 离线清零（分钟）
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={restDurationMin}
+                              onChange={(e) => setRestDurationMin(Number(e.target.value))}
+                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                              活跃流量阈值 (KB/s)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={activeThresholdKBps}
+                              onChange={(e) => setActiveThresholdKBps(Number(e.target.value))}
+                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            />
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          累计活跃使用满 {watchLimitMin} 分钟后自动断网休息 {restDurationMin}{' '}
+                          分钟；中途离线不足 {restDurationMin} 分钟继续累加，离线满 {restDurationMin}{' '}
+                          分钟则从头重新计时。流量阈值用于区分活跃使用与待机心跳（填 0 表示只要在线即计时）。
+                        </p>
+                      </>
+                    )}
+                  </div>
                 </div>
-                )}
 
                 <div className="flex justify-end gap-2">
                   <button

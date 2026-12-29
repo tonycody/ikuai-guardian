@@ -79,12 +79,23 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 			return
 		}
 		cfg := *req.WatchRestConfig
-		if cfg.WatchLimitMin < 0 || cfg.RestDurationMin < 0 {
-			Err(c, http.StatusBadRequest, "观看时长与休息时长不能为负数")
+		if cfg.ActionMode == "" {
+			cfg.ActionMode = "allow"
+		}
+		if cfg.ActionMode != "allow" && cfg.ActionMode != "block" {
+			Err(c, http.StatusBadRequest, "控制模式仅支持 allow（允许上网）或 block（禁止上网）")
 			return
 		}
-		if cfg.WatchLimitMin > 0 && cfg.RestDurationMin <= 0 {
-			cfg.RestDurationMin = 15
+		if cfg.CycleEnabled {
+			if cfg.WatchLimitMin <= 0 {
+				Err(c, http.StatusBadRequest, "开启计时循环时，单次可用时长需大于 0 分钟")
+				return
+			}
+			if cfg.RestDurationMin <= 0 {
+				cfg.RestDurationMin = 15
+			}
+		} else {
+			cfg.WatchLimitMin = 0
 		}
 		if !cfg.ApplyWorkday && !cfg.ApplyHoliday && !cfg.ApplyCustomRange {
 			Err(c, http.StatusBadRequest, "请至少勾选「工作日」、「节假日」或「自定义日期区间」中的一项")
@@ -147,10 +158,14 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 		case "qos":
 			name = fmt.Sprintf("限速 ↑%d / ↓%d Kbps", req.UploadKbps, req.DownloadKbps)
 		case "watch_rest":
-			if req.WatchRestConfig.WatchLimitMin > 0 {
-				name = fmt.Sprintf("看%d分休%d分", req.WatchRestConfig.WatchLimitMin, req.WatchRestConfig.RestDurationMin)
+			modePrefix := "允许上网"
+			if req.WatchRestConfig.ActionMode == "block" {
+				modePrefix = "禁止上网"
+			}
+			if req.WatchRestConfig.CycleEnabled && req.WatchRestConfig.WatchLimitMin > 0 {
+				name = fmt.Sprintf("%s（用%d分休%d分）", modePrefix, req.WatchRestConfig.WatchLimitMin, req.WatchRestConfig.RestDurationMin)
 			} else {
-				name = "节假日时段控制"
+				name = modePrefix + "规则"
 			}
 		}
 	}

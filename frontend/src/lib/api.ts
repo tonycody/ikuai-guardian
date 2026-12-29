@@ -119,6 +119,7 @@ export interface DiscoveredClient {
 }
 
 export interface WatchRestConfig {
+  action_mode: 'allow' | 'block'
   apply_workday: boolean
   apply_holiday: boolean
   apply_custom_range: boolean
@@ -127,6 +128,7 @@ export interface WatchRestConfig {
   all_day: boolean
   start_time?: string
   end_time?: string
+  cycle_enabled: boolean
   watch_limit_min: number
   rest_duration_min: number
   active_threshold_kbps: number

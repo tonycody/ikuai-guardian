@@ -74,22 +74,25 @@ type HolidayOverride struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// WatchRestConfig 观影/使用-休息循环策略配置（存于 ControlPolicy.ExtraConfig JSON 中）。
+// WatchRestConfig 统一设备网络控制规则配置（存于 ControlPolicy.ExtraConfig JSON 中）。
 type WatchRestConfig struct {
-	// 适用日期勾选（三项可自由单选或多选，满足任一勾选项即视为适用日期）
+	// 控制模式: allow（允许上网模式：默认断网，仅命中日期+时段时允许）| block（禁止上网模式：默认有网，命中日期+时段时断网）
+	ActionMode string `json:"action_mode,omitempty"`
+	// 1. 日期范围（三项可自由单选或多选）
 	ApplyWorkday     bool   `json:"apply_workday"`
 	ApplyHoliday     bool   `json:"apply_holiday"`
 	ApplyCustomRange bool   `json:"apply_custom_range"`
-	DateStart        string `json:"date_start,omitempty"` // YYYY-MM-DD (apply_custom_range 勾选时必填)
-	DateEnd          string `json:"date_end,omitempty"`   // YYYY-MM-DD (apply_custom_range 勾选时必填)
-	// 允许时段设置
+	DateStart        string `json:"date_start,omitempty"` // YYYY-MM-DD
+	DateEnd          string `json:"date_end,omitempty"`   // YYYY-MM-DD
+	// 2. 当天时段范围
 	AllDay    bool   `json:"all_day"`
-	StartTime string `json:"start_time,omitempty"` // 如 "07:00"
-	EndTime   string `json:"end_time,omitempty"`   // 如 "21:00"
-	// 观影与休息循环参数
-	WatchLimitMin       int `json:"watch_limit_min"`       // 单次可连续观看分钟数（如 40）
-	RestDurationMin     int `json:"rest_duration_min"`     // 强制休息分钟数（如 15），同时作为关机清零阈值
-	ActiveThresholdKBps int `json:"active_threshold_kbps"` // 判定正在观看的实时速率阈值（KB/s，0 表示只要在线即算观看）
+	StartTime string `json:"start_time,omitempty"` // 如 "07:00" 或跨午夜 "22:00"
+	EndTime   string `json:"end_time,omitempty"`   // 如 "21:00" 或跨午夜 "07:00"
+	// 3. 使用计时循环（防沉迷休息，可选开关）
+	CycleEnabled        bool `json:"cycle_enabled"`
+	WatchLimitMin       int  `json:"watch_limit_min"`       // 单次可用分钟数（如 40）
+	RestDurationMin     int  `json:"rest_duration_min"`     // 强制休息 / 离线清零分钟数（如 15）
+	ActiveThresholdKBps int  `json:"active_threshold_kbps"` // 活跃判定流量阈值（KB/s，0 表示只要在线即计时）
 	// 旧版兼容字段
 	DateScope     string `json:"date_scope,omitempty"`
 	BlockWorkdays bool   `json:"block_workdays,omitempty"`
