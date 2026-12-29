@@ -325,13 +325,24 @@ func EvaluateWatchRestStepWithWindow(
 	return false
 }
 
-// WatchRestEngine 后台定时评估引擎，每 15 秒轮询并驱动爱快 4.0 MAC 规则启停。
+const reconcileInterval = 3 * time.Minute
+
+type cachedRouterClient struct {
+	baseURL string
+	token   string
+	client  *ikuai.Client
+}
+
+// WatchRestEngine 后台定时评估引擎，每 15 秒轮询在线状态并驱动爱快 4.0 MAC 规则启停。
+// 内部按路由器复用 HTTP Keep-Alive 连接池，每 3 分钟做一次爱快真实规则列表全量防漂移对账。
 type WatchRestEngine struct {
-	db        *gorm.DB
-	secretKey string
-	interval  time.Duration
-	mu        sync.Mutex
-	lastEnf   map[uint]bool // policyID -> 上次下发到爱快的 enabled 状态，避免重复 PATCH
+	db              *gorm.DB
+	secretKey       string
+	interval        time.Duration
+	mu              sync.Mutex
+	lastEnf         map[uint]bool               // policyID -> 上次下发到爱快的 enabled 状态，避免重复 PATCH
+	clients         map[uint]*cachedRouterClient // routerID -> 复用的 Keep-Alive HTTP 客户端
+	lastReconcileAt map[uint]time.Time          // routerID -> 上次全量拉取 mac-rules 对账的时间
 }
 
 func NewWatchRestEngine(db *gorm.DB, secretKey string, interval time.Duration) *WatchRestEngine {
@@ -339,11 +350,26 @@ func NewWatchRestEngine(db *gorm.DB, secretKey string, interval time.Duration) *
 		interval = 15 * time.Second
 	}
 	return &WatchRestEngine{
-		db:        db,
-		secretKey: secretKey,
-		interval:  interval,
-		lastEnf:   make(map[uint]bool),
+		db:              db,
+		secretKey:       secretKey,
+		interval:        interval,
+		lastEnf:         make(map[uint]bool),
+		clients:         make(map[uint]*cachedRouterClient),
+		lastReconcileAt: make(map[uint]time.Time),
 	}
+}
+
+func (e *WatchRestEngine) getOrCreateClient(routerID uint, baseURL, rawToken string) *ikuai.Client {
+	if cached, ok := e.clients[routerID]; ok && cached.baseURL == baseURL && cached.token == rawToken {
+		return cached.client
+	}
+	cl := ikuai.NewClient(baseURL, rawToken)
+	e.clients[routerID] = &cachedRouterClient{
+		baseURL: baseURL,
+		token:   rawToken,
+		client:  cl,
+	}
+	return cl
 }
 
 func (e *WatchRestEngine) Start(ctx context.Context) {
@@ -364,6 +390,7 @@ func (e *WatchRestEngine) Start(ctx context.Context) {
 func (e *WatchRestEngine) ClearCache(policyID uint) {
 	e.mu.Lock()
 	delete(e.lastEnf, policyID)
+	e.lastReconcileAt = make(map[uint]time.Time)
 	e.mu.Unlock()
 }
 
@@ -371,6 +398,7 @@ func (e *WatchRestEngine) ClearCache(policyID uint) {
 func (e *WatchRestEngine) OnHolidaysChanged(ctx context.Context) {
 	e.mu.Lock()
 	e.lastEnf = make(map[uint]bool)
+	e.lastReconcileAt = make(map[uint]time.Time)
 	e.mu.Unlock()
 	e.Tick(ctx)
 }
@@ -416,8 +444,11 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 			continue
 		}
 
-		client := ikuai.NewClient(router.BaseURL, rawToken)
-		clients, listErr := client.ListClients(ctx, 300)
+		// 1. 复用按路由器缓存的 Keep-Alive HTTP 客户端，避免每 15 秒重复 TLS 握手
+		client := e.getOrCreateClient(router.ID, router.BaseURL, rawToken)
+
+		// 2. 轮询仅拉取在线终端（clients-online），不查 clients-offline，减少一半终端查询开销
+		clients, listErr := client.ListOnlineClients(ctx, 300)
 		onlineMap := make(map[string]ikuai.DiscoveredClient, len(clients))
 		if listErr == nil {
 			for _, cl := range clients {
@@ -425,15 +456,34 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 			}
 		}
 
-		// 拉取爱快路由器上真实的 MAC 规则列表，用于真值对账（避免爱快对不存在的 rowid 静默返回 code=0）
-		remoteRules, rulesErr := client.ListMacRules(ctx, 500)
-		remoteByID := make(map[string]ikuai.RuleRef, len(remoteRules))
-		remoteByTag := make(map[string]ikuai.RuleRef, len(remoteRules))
-		if rulesErr == nil {
-			for _, rr := range remoteRules {
-				remoteByID[rr.ID] = rr
-				if rr.TagName != "" {
-					remoteByTag[rr.TagName] = rr
+		// 3. 爱快真实 MAC 规则列表对账降频至每 3 分钟一次（首次启动或存在未同步规则时立即对账）
+		needReconcile := time.Since(e.lastReconcileAt[router.ID]) >= reconcileInterval
+		if !needReconcile {
+			for i := range rPolicies {
+				if rPolicies[i].IkuaiRuleID == "" || rPolicies[i].SyncStatus != "synced" {
+					needReconcile = true
+					break
+				}
+			}
+		}
+
+		var (
+			remoteByID  map[string]ikuai.RuleRef
+			remoteByTag map[string]ikuai.RuleRef
+			rulesErr    error
+		)
+		if needReconcile {
+			remoteRules, err := client.ListMacRules(ctx, 500)
+			rulesErr = err
+			if err == nil {
+				e.lastReconcileAt[router.ID] = now
+				remoteByID = make(map[string]ikuai.RuleRef, len(remoteRules))
+				remoteByTag = make(map[string]ikuai.RuleRef, len(remoteRules))
+				for _, rr := range remoteRules {
+					remoteByID[rr.ID] = rr
+					if rr.TagName != "" {
+						remoteByTag[rr.TagName] = rr
+					}
 				}
 			}
 		}
@@ -446,7 +496,7 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 		}
 
 		for deviceID, dPolicies := range byDevice {
-			e.evaluateDevice(ctx, client, deviceID, dPolicies, onlineMap, listErr, remoteByID, remoteByTag, rulesErr, now, overrides)
+			e.evaluateDevice(ctx, client, deviceID, dPolicies, onlineMap, listErr, needReconcile, remoteByID, remoteByTag, rulesErr, now, overrides)
 		}
 	}
 }
@@ -467,6 +517,7 @@ func (e *WatchRestEngine) evaluateDevice(
 	dPolicies []*domain.ControlPolicy,
 	onlineMap map[string]ikuai.DiscoveredClient,
 	listErr error,
+	reconciled bool,
 	remoteByID map[string]ikuai.RuleRef,
 	remoteByTag map[string]ikuai.RuleRef,
 	rulesErr error,
@@ -551,7 +602,7 @@ func (e *WatchRestEngine) evaluateDevice(
 	finalDeviceBlock := !deviceWindowAllowed || anyResting
 
 	for _, item := range items {
-		e.enforceOnRouter(ctx, client, &device, item.policy, finalDeviceBlock, remoteByID, remoteByTag, rulesErr)
+		e.enforceOnRouter(ctx, client, &device, item.policy, finalDeviceBlock, reconciled, remoteByID, remoteByTag, rulesErr)
 		if item.prevState != item.state.State || (item.isNewState && item.state.State == "blocked_window") {
 			e.recordExecutionEvent(&device, item.policy, item.cfg, item.prevState, item.prevWatchSec, &item.state, now, overrides)
 		}
@@ -724,10 +775,35 @@ func (e *WatchRestEngine) enforceOnRouter(
 	device *domain.Device,
 	p *domain.ControlPolicy,
 	shouldBlock bool,
+	reconciled bool,
 	remoteByID map[string]ikuai.RuleRef,
 	remoteByTag map[string]ikuai.RuleRef,
 	rulesErr error,
 ) {
+	// 非全量对账轮次：若本策略上次已成功下发且期望通断状态未变化，直接跳过零请求
+	if !reconciled {
+		prev, known := e.lastEnf[p.ID]
+		if known && prev == shouldBlock && p.IkuaiRuleID != "" && p.SyncStatus == "synced" {
+			return
+		}
+		if p.IkuaiRuleID != "" {
+			if err := client.ToggleMacRule(ctx, p.IkuaiRuleID, shouldBlock); err != nil {
+				p.SyncStatus = "failed"
+				p.SyncError = err.Error()
+				_ = e.db.Save(p).Error
+				return
+			}
+			p.SyncStatus = "synced"
+			p.SyncError = ""
+			_ = e.db.Save(p).Error
+			e.lastEnf[p.ID] = shouldBlock
+			return
+		}
+		// 若无 IkuaiRuleID，触发下一轮立即对账
+		e.lastReconcileAt[device.RouterID] = time.Time{}
+		return
+	}
+
 	if rulesErr != nil {
 		if p.SyncStatus != "failed" {
 			p.SyncStatus = "failed"

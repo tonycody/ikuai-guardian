@@ -75,7 +75,10 @@ func NewClient(baseURL, token string) *Client {
 		http: &http.Client{
 			Timeout: defaultTimeout,
 			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // 路由器本地管理口常为自签名证书
+				TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // 路由器本地管理口常为自签名证书
+				MaxIdleConns:        16,
+				MaxIdleConnsPerHost: 4,
+				IdleConnTimeout:     90 * time.Second,
 			},
 		},
 	}
@@ -115,6 +118,32 @@ func (c *Client) Ping(ctx context.Context) (json.RawMessage, error) {
 
 func (c *Client) GetMacMode(ctx context.Context) (json.RawMessage, error) {
 	return c.Get(ctx, "/security/mac-mode", nil)
+}
+
+// ListOnlineClients 仅拉取爱快 4.0 在线 IPv4 终端列表（用于高频轮询，避免无谓请求 clients-offline）。
+func (c *Client) ListOnlineClients(ctx context.Context, limit int) ([]DiscoveredClient, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	params := map[string]string{
+		"page":  "1",
+		"limit": strconv.Itoa(limit),
+	}
+	onlineRaw, err := c.Get(ctx, "/monitoring/clients-online", params)
+	if err != nil {
+		return nil, err
+	}
+	onlineList := parseClientsList(onlineRaw, true)
+	result := make([]DiscoveredClient, 0, len(onlineList))
+	for _, item := range onlineList {
+		mac := strings.ToUpper(strings.TrimSpace(item.MAC))
+		if mac == "" {
+			continue
+		}
+		item.MAC = mac
+		result = append(result, item)
+	}
+	return result, nil
 }
 
 // ListClients 拉取爱快 4.0 在线与离线 IPv4 客户端并按 MAC 去重合并。
