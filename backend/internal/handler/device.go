@@ -433,33 +433,45 @@ func (h *DeviceHandler) SetManualMode(c *gin.Context) {
 		device.ManualMode = "allow"
 
 	case "block":
-		// 强制禁止上网：通过设备专属手动 MAC 规则立即在爱快断网（无论该设备是否已配置规则）
-		if device.ManualIkuaiRuleID != "" {
-			if toggleErr := client.ToggleMacRule(c.Request.Context(), device.ManualIkuaiRuleID, true); toggleErr != nil {
-				// 若远端已被手动删除，尝试重新创建
-				device.ManualIkuaiRuleID = ""
+		// 强制禁止上网：优先复用该设备已有的爱快 MAC 规则（直接启用），避免爱快 4.0 同 MAC 规则冲突或覆盖；
+		// 仅当该设备没有任何已同步的 MAC 规则时，才创建专属手动规则 ig_<mac>_m。
+		blockedViaPolicy := false
+		for i := range device.Policies {
+			p := &device.Policies[i]
+			if (p.PolicyType == "watch_rest" || p.PolicyType == "block") && p.IkuaiRuleID != "" {
+				if toggleErr := client.ToggleMacRule(c.Request.Context(), p.IkuaiRuleID, true); toggleErr == nil {
+					blockedViaPolicy = true
+					break
+				}
 			}
 		}
-		if device.ManualIkuaiRuleID == "" {
-			macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
-			if len(macCompact) > 6 {
-				macCompact = macCompact[len(macCompact)-6:]
+		if !blockedViaPolicy {
+			if device.ManualIkuaiRuleID != "" {
+				if toggleErr := client.ToggleMacRule(c.Request.Context(), device.ManualIkuaiRuleID, true); toggleErr != nil {
+					device.ManualIkuaiRuleID = ""
+				}
 			}
-			tag := fmt.Sprintf("ig_%s_m", macCompact)
-			comment := fmt.Sprintf("ig_manual_d%d", device.ID)
-			allDay := []ikuai.TimeItem{{
-				Type:      "weekly",
-				Weekdays:  "1234567",
-				StartTime: "00:00",
-				EndTime:   "23:59",
-				Comment:   "ig_manual_block",
-			}}
-			rowID, createErr := client.CreateMacRule(c.Request.Context(), tag, device.MAC, comment, true, allDay)
-			if createErr != nil {
-				Err(c, http.StatusBadGateway, "在爱快创建强制断网规则失败: "+createErr.Error())
-				return
+			if device.ManualIkuaiRuleID == "" {
+				macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
+				if len(macCompact) > 6 {
+					macCompact = macCompact[len(macCompact)-6:]
+				}
+				tag := fmt.Sprintf("ig_%s_m", macCompact)
+				comment := fmt.Sprintf("ig_manual_d%d", device.ID)
+				allDay := []ikuai.TimeItem{{
+					Type:      "weekly",
+					Weekdays:  "1234567",
+					StartTime: "00:00",
+					EndTime:   "23:59",
+					Comment:   "ig_manual_block",
+				}}
+				rowID, createErr := client.CreateMacRule(c.Request.Context(), tag, device.MAC, comment, true, allDay)
+				if createErr != nil {
+					Err(c, http.StatusBadGateway, "在爱快创建强制断网规则失败: "+createErr.Error())
+					return
+				}
+				device.ManualIkuaiRuleID = rowID
 			}
-			device.ManualIkuaiRuleID = rowID
 		}
 		for i := range device.Policies {
 			if h.engine != nil {
@@ -469,11 +481,21 @@ func (h *DeviceHandler) SetManualMode(c *gin.Context) {
 		device.ManualMode = "block"
 
 	case "auto":
-		// 恢复按规则运行：逆向删除手动断网规则并立即触发规则引擎重评估
+		// 恢复按规则运行：仅当存在独立的手动断网规则（且未与任何策略共用 rowid）时才删除它，绝不误删策略规则
 		if device.ManualIkuaiRuleID != "" {
-			if delErr := client.DeleteMacRule(c.Request.Context(), device.ManualIkuaiRuleID); delErr != nil {
-				// 若删除失败尝试先停用
-				_ = client.ToggleMacRule(c.Request.Context(), device.ManualIkuaiRuleID, false)
+			sharedWithPolicy := false
+			for _, p := range device.Policies {
+				if p.IkuaiRuleID == device.ManualIkuaiRuleID {
+					sharedWithPolicy = true
+					break
+				}
+			}
+			if !sharedWithPolicy {
+				if delErr := client.DeleteMacRule(c.Request.Context(), device.ManualIkuaiRuleID); delErr != nil {
+					_ = client.ToggleMacRule(c.Request.Context(), device.ManualIkuaiRuleID, false)
+				} else {
+					device.ManualIkuaiRuleID = ""
+				}
 			} else {
 				device.ManualIkuaiRuleID = ""
 			}

@@ -726,6 +726,30 @@ func (e *WatchRestEngine) enforceOnRouter(
 	}
 
 	if err := client.ToggleMacRule(ctx, p.IkuaiRuleID, shouldBlock); err != nil {
+		// 若爱快侧规则缺失导致 PATCH 失败，自动重建该托管规则以自愈
+		if len(p.IkuaiTagName) > 15 || p.IkuaiTagName == "" {
+			macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
+			if len(macCompact) > 6 {
+				macCompact = macCompact[len(macCompact)-6:]
+			}
+			p.IkuaiTagName = fmt.Sprintf("ig_%s_%d", macCompact, p.ID)
+		}
+		comment := fmt.Sprintf("ig_managed_p%d", p.ID)
+		allDay := []ikuai.TimeItem{{
+			Type:      "weekly",
+			Weekdays:  "1234567",
+			StartTime: "00:00",
+			EndTime:   "23:59",
+			Comment:   "ig_watch_rest",
+		}}
+		if rowID, createErr := client.CreateMacRule(ctx, p.IkuaiTagName, device.MAC, comment, shouldBlock, allDay); createErr == nil && rowID != "" {
+			p.IkuaiRuleID = rowID
+			p.SyncStatus = "synced"
+			p.SyncError = ""
+			_ = e.db.Save(p).Error
+			e.lastEnf[p.ID] = shouldBlock
+			return
+		}
 		p.SyncStatus = "failed"
 		p.SyncError = err.Error()
 		_ = e.db.Save(p).Error
