@@ -564,7 +564,15 @@ func (e *WatchRestEngine) enforceOnRouter(
 	}
 
 	if p.IkuaiRuleID == "" {
-		comment := fmt.Sprintf("ig_managed policy_%d", p.ID)
+		// 兼容旧版超长 tagname，统一缩短为 ig_<mac后6位>_<id> 以满足爱快 4.0 tagname 长度限制
+		if len(p.IkuaiTagName) > 15 || p.IkuaiTagName == "" {
+			macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
+			if len(macCompact) > 6 {
+				macCompact = macCompact[len(macCompact)-6:]
+			}
+			p.IkuaiTagName = fmt.Sprintf("ig_%s_%d", macCompact, p.ID)
+		}
+		comment := fmt.Sprintf("ig_managed_p%d", p.ID)
 		allDay := []ikuai.TimeItem{{
 			Type:      "weekly",
 			Weekdays:  "1234567",

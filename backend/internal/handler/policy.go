@@ -193,14 +193,11 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 	}
 
 	macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
-	prefix := "ig_blk"
-	switch policy.PolicyType {
-	case "qos":
-		prefix = "ig_qos"
-	case "watch_rest":
-		prefix = "ig_wr"
+	macShort := macCompact
+	if len(macShort) > 6 {
+		macShort = macShort[len(macShort)-6:]
 	}
-	policy.IkuaiTagName = fmt.Sprintf("%s_%s_%d", prefix, macCompact, policy.ID)
+	policy.IkuaiTagName = fmt.Sprintf("ig_%s_%d", macShort, policy.ID)
 	_ = h.db.Save(&policy).Error
 
 	if policy.PolicyType == "watch_rest" {

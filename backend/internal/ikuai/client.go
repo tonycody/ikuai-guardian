@@ -26,13 +26,24 @@ type Client struct {
 	http    *http.Client
 }
 
+type APIErrorDetail struct {
+	Field string `json:"field"`
+	Type  string `json:"type"`
+	Msg   string `json:"msg"`
+}
+
 type APIError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int              `json:"code"`
+	Message string           `json:"message"`
+	Details []APIErrorDetail `json:"details,omitempty"`
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("ikuai api error [%d]: %s", e.Code, e.Message)
+	s := fmt.Sprintf("ikuai api error [%d]: %s", e.Code, e.Message)
+	for _, d := range e.Details {
+		s += fmt.Sprintf(" (%s: %s)", d.Field, d.Msg)
+	}
+	return s
 }
 
 // DiscoveredClient 表示从爱快 4.0 拉取到的终端设备信息。
@@ -472,11 +483,12 @@ func (c *Client) do(ctx context.Context, method, fullURL string, body any) (json
 
 	cleaned := sanitizeNil(raw)
 	var envelope struct {
-		Code    int             `json:"code"`
-		Message string          `json:"message"`
-		Data    json.RawMessage `json:"data"`
-		Results json.RawMessage `json:"results"`
-		RowID   json.RawMessage `json:"rowid"`
+		Code    int              `json:"code"`
+		Message string           `json:"message"`
+		Details []APIErrorDetail `json:"details"`
+		Data    json.RawMessage  `json:"data"`
+		Results json.RawMessage  `json:"results"`
+		RowID   json.RawMessage  `json:"rowid"`
 	}
 	if err := json.Unmarshal(cleaned, &envelope); err != nil {
 		return nil, fmt.Errorf("HTTP %d: non-JSON response", resp.StatusCode)
@@ -487,7 +499,7 @@ func (c *Client) do(ctx context.Context, method, fullURL string, body any) (json
 		if msg == "" {
 			msg = string(cleaned)
 		}
-		return nil, &APIError{Code: envelope.Code, Message: msg}
+		return nil, &APIError{Code: envelope.Code, Message: msg, Details: envelope.Details}
 	}
 
 	if len(envelope.Data) > 0 && string(envelope.Data) != "null" {

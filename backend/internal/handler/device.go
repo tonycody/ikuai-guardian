@@ -367,8 +367,13 @@ func (h *DeviceHandler) Delete(c *gin.Context) {
 		}
 
 		macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
+		macShort := macCompact
+		if len(macShort) > 6 {
+			macShort = macShort[len(macShort)-6:]
+		}
 		swept, sweepErr := client.CleanupManagedRules(c.Request.Context(), func(tag string) bool {
-			return strings.Contains(strings.ToLower(tag), "_"+macCompact+"_")
+			lt := strings.ToLower(tag)
+			return strings.Contains(lt, "_"+macCompact+"_") || strings.Contains(lt, "_"+macShort+"_")
 		})
 		cleanedRemote += swept
 		if sweepErr != nil {
