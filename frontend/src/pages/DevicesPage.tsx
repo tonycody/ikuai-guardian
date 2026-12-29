@@ -1429,6 +1429,68 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       </>
                     )}
                   </div>
+                  {/* 4. 爱快 4.0 配置与触发原理实时预览 */}
+                  <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 space-y-1.5 text-[11px] text-slate-700 leading-relaxed">
+                    <p className="font-semibold text-sky-700">
+                      爱快 4.0 配置与触发原理预览
+                    </p>
+                    <p>
+                      • <strong>爱快侧配置</strong>：将在所属爱快路由的{' '}
+                      <strong>安全设置 → MAC 访问控制</strong>（黑名单模式）中创建 1 条专属托管规则（名称{' '}
+                      <span className="font-mono">
+                        ig_{activeDevice.mac.replace(/:/g, '').toLowerCase().slice(-6)}_&lt;ID&gt;
+                      </span>
+                      ，绑定 MAC <span className="font-mono">{activeDevice.mac}</span>）。
+                    </p>
+                    <p>
+                      • <strong>自动触发方式</strong>：助手每 15 秒结合中国法定节假日/调休表动态切换该爱快规则的
+                      <strong> 启用（断网） / 停用（放行）</strong> 状态：
+                      {actionMode === 'allow' ? (
+                        <>
+                          仅在{' '}
+                          <strong>
+                            {[
+                              wrApplyWorkday && '工作日',
+                              wrApplyHoliday && '节假日',
+                              wrApplyCustomRange && `${wrDateStart}~${wrDateEnd}`,
+                            ]
+                              .filter(Boolean)
+                              .join(' / ') || '未勾选日期'}
+                          </strong>{' '}
+                          的 <strong>{wrAllDay ? '全天' : `${wrStartTime}~${wrEndTime}`}</strong>{' '}
+                          自动<strong>停用</strong>该爱快 MAC 规则（允许上网），其余时间自动<strong>启用</strong>（断网）。
+                        </>
+                      ) : (
+                        <>
+                          在{' '}
+                          <strong>
+                            {[
+                              wrApplyWorkday && '工作日',
+                              wrApplyHoliday && '节假日',
+                              wrApplyCustomRange && `${wrDateStart}~${wrDateEnd}`,
+                            ]
+                              .filter(Boolean)
+                              .join(' / ') || '未勾选日期'}
+                          </strong>{' '}
+                          的 <strong>{wrAllDay ? '全天' : `${wrStartTime}~${wrEndTime}`}</strong>{' '}
+                          自动<strong>启用</strong>该爱快 MAC 规则（禁止上网），其余时间自动<strong>停用</strong>（正常上网）。
+                        </>
+                      )}
+                    </p>
+                    {cycleEnabled && (
+                      <p>
+                        • <strong>计时循环触发</strong>：允许上网期间监测设备流量（
+                        {activeThresholdKBps > 0 ? `≥ ${activeThresholdKBps} KB/s 视为活跃` : '在线即计时'}
+                        ），累计满 <strong>{watchLimitMin} 分钟</strong>后自动启用爱快 MAC 规则断网休息{' '}
+                        <strong>{restDurationMin} 分钟</strong>，休满自动停用恢复；中途离线不足{' '}
+                        {restDurationMin} 分钟继续累加，满 {restDurationMin} 分钟则清零重计。
+                      </p>
+                    )}
+                    <p>
+                      • <strong>逆向清理保障</strong>：停用设备或删除规则时，会自动停用或删除爱快上的这条{' '}
+                      <span className="font-mono">ig_*</span> 规则，不影响爱快原有配置。
+                    </p>
+                  </div>
                 </div>
 
                 <div className="flex justify-end gap-2">
