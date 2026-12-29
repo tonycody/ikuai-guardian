@@ -20,7 +20,7 @@ type Config struct {
 
 func Load(version string) *Config {
 	cfg := &Config{
-		Addr:             getEnv("IG_ADDR", ":8080"),
+		Addr:             getEnv("IG_ADDR", ":18680"),
 		DBDriver:         getEnv("IG_DB_DRIVER", "sqlite"),
 		DBDSN:            getEnv("IG_DB_DSN", "./data/ikuai-guardian.db"),
 		SecretKey:        strings.TrimSpace(os.Getenv("IG_SECRET_KEY")),

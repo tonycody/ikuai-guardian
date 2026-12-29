@@ -858,13 +858,20 @@ func ComputePolicyLiveStatus(
 	if state != nil {
 		stateName = state.State
 	}
-	// 若状态尚未初始化（新建规则刚保存），按当前时间窗口即时推算
-	if stateName == "" {
-		if IsInAllowedWindowWithOverrides(now, cfg, overrides) {
-			stateName = "idle"
-		} else {
-			stateName = "blocked_window"
-		}
+
+	// 实时核验当前时刻是否处于本规则的允许窗口，避免跨时段边界（如刚过 07:00/21:00）或刚修改规则后的 15 秒内显示过期状态
+	inWindowNow := IsInAllowedWindowWithOverrides(now, cfg, overrides)
+	if !inWindowNow {
+		stateName = "blocked_window"
+	} else if stateName == "" || stateName == "blocked_window" {
+		stateName = "idle"
+	} else if stateName == "resting" && state != nil && state.RestUntil != nil && !now.Before(*state.RestUntil) {
+		stateName = "idle"
+	}
+
+	trafficHint := ""
+	if state != nil && cfg.CycleEnabled && cfg.WatchLimitMin > 0 {
+		trafficHint = " · 实时流量 " + formatTrafficRate(state.LastTrafficBps)
 	}
 
 	switch stateName {
@@ -873,13 +880,28 @@ func ComputePolicyLiveStatus(
 			CurrentState: "resting",
 			CurrentLabel: "当前已断网 · 强制休息中",
 		}
+		nextBlock := nextBlockWindowStart(now, cfg, overrides)
 		if state != nil && state.RestUntil != nil && state.RestUntil.After(now) {
-			status.NextTriggerAt = state.RestUntil
-			status.NextActionLabel = fmt.Sprintf(
-				"%s后（%s）结束强制休息并自动恢复上网",
-				formatDurationCN(state.RestUntil.Sub(now)),
-				state.RestUntil.Format("15:04:05"),
-			)
+			if nextBlock != nil && !state.RestUntil.Before(*nextBlock) {
+				// 强制休息还没结束就已经进入非允许时段，不会在 RestUntil 恢复上网
+				if nextAllow := nextAllowedWindowStart(*nextBlock, cfg, overrides); nextAllow != nil {
+					status.NextTriggerAt = nextAllow
+					status.NextActionLabel = fmt.Sprintf(
+						"休息结束时已超出允许时段，预计 %s后（%s）恢复放行上网",
+						formatDurationCN(nextAllow.Sub(now)),
+						formatTriggerTimeCN(now, *nextAllow),
+					)
+				} else {
+					status.NextActionLabel = "休息结束时已超出允许时段，将继续保持断网"
+				}
+			} else {
+				status.NextTriggerAt = state.RestUntil
+				status.NextActionLabel = fmt.Sprintf(
+					"%s后（%s）结束强制休息并自动恢复上网",
+					formatDurationCN(state.RestUntil.Sub(now)),
+					state.RestUntil.Format("15:04:05"),
+				)
+			}
 		} else {
 			status.NextActionLabel = "即将结束强制休息并自动恢复上网"
 		}
@@ -913,7 +935,7 @@ func ComputePolicyLiveStatus(
 		nextBlock := nextBlockWindowStart(now, cfg, overrides)
 		if cfg.CycleEnabled && cfg.WatchLimitMin > 0 && state != nil {
 			usedMin := state.AccumulatedWatchSec / 60
-			status.CurrentLabel = fmt.Sprintf("当前允许上网 · 正在使用（已用 %d/%d 分钟）", usedMin, cfg.WatchLimitMin)
+			status.CurrentLabel = fmt.Sprintf("当前允许上网 · 正在使用（已用 %d/%d 分钟%s）", usedMin, cfg.WatchLimitMin, trafficHint)
 			remSec := cfg.WatchLimitMin*60 - state.AccumulatedWatchSec
 			if remSec < 0 {
 				remSec = 0
@@ -963,21 +985,32 @@ func ComputePolicyLiveStatus(
 			}
 		}
 		resetAt := now.Add(time.Duration(remResetSec) * time.Second)
-		return &domain.PolicyLiveStatus{
+		nextBlock := nextBlockWindowStart(now, cfg, overrides)
+		status := &domain.PolicyLiveStatus{
 			CurrentState: "allowed_paused",
-			CurrentLabel: fmt.Sprintf("当前允许上网 · 暂停待机（已用 %d/%d 分 · 离线 %d/%d 分）", usedMin, cfg.WatchLimitMin, idleMin, cfg.RestDurationMin),
-			NextTriggerAt: &resetAt,
-			NextActionLabel: fmt.Sprintf(
+			CurrentLabel: fmt.Sprintf("当前允许上网 · 暂停待机（已用 %d/%d 分 · 离线 %d/%d 分%s）", usedMin, cfg.WatchLimitMin, idleMin, cfg.RestDurationMin, trafficHint),
+		}
+		if nextBlock != nil && nextBlock.Before(resetAt) {
+			status.NextTriggerAt = nextBlock
+			status.NextActionLabel = fmt.Sprintf(
+				"%s后（%s）结束允许时段并自动断网",
+				formatDurationCN(nextBlock.Sub(now)),
+				formatTriggerTimeCN(now, *nextBlock),
+			)
+		} else {
+			status.NextTriggerAt = &resetAt
+			status.NextActionLabel = fmt.Sprintf(
 				"继续离线约 %s后（%s）清零已用时长；期间打开将继续累加",
 				formatDurationCN(time.Duration(remResetSec)*time.Second),
 				resetAt.Format("15:04"),
-			),
+			)
 		}
+		return status
 
 	default: // idle
 		status := &domain.PolicyLiveStatus{
 			CurrentState: "allowed_idle",
-			CurrentLabel: "当前允许上网 · 空闲待机",
+			CurrentLabel: "当前允许上网 · 空闲待机" + trafficHint,
 		}
 		nextBlock := nextBlockWindowStart(now, cfg, overrides)
 		if nextBlock != nil {
@@ -994,6 +1027,17 @@ func ComputePolicyLiveStatus(
 		}
 		return status
 	}
+}
+
+func formatTrafficRate(bps int64) string {
+	if bps < 1024 {
+		return fmt.Sprintf("%d B/s", bps)
+	}
+	kb := float64(bps) / 1024.0
+	if kb < 1024 {
+		return fmt.Sprintf("%.1f KB/s", kb)
+	}
+	return fmt.Sprintf("%.2f MB/s", kb/1024.0)
 }
 
 // nextBlockWindowStart 计算当前处于允许上网状态时，下一次进入断网（非允许时段）的时刻。

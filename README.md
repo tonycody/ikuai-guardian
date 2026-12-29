@@ -81,4 +81,4 @@ cp .env.example .env
 docker compose pull && docker compose up -d
 ```
 
-首次启动访问 `http://<宿主机IP>:8080`，按引导设置 `admin` 登录密码并添加第一台爱快 4.0 路由器即可开始使用。更多部署说明见 [deploy/README.md](./deploy/README.md)。
+首次启动访问 `http://<宿主机IP>:18680`，按引导设置 `admin` 登录密码并添加第一台爱快 4.0 路由器即可开始使用。更多部署说明见 [deploy/README.md](./deploy/README.md)。

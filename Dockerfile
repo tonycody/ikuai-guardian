@@ -58,12 +58,12 @@ COPY --from=backend-builder --chown=guardian:guardian /out/ikuai-guardian /app/i
 USER guardian
 
 ENV TZ=Asia/Shanghai \
-    IG_ADDR=:8080 \
+    IG_ADDR=:18680 \
     IG_DB_DSN=/app/data/ikuai-guardian.db \
     IG_DEFAULT_ADMIN_USER=admin \
     IG_LOG_LEVEL=info
 
-EXPOSE 8080
+EXPOSE 18680
 VOLUME ["/app/data"]
 
 ENTRYPOINT ["/app/ikuai-guardian"]
