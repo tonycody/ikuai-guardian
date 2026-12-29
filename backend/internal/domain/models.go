@@ -41,9 +41,11 @@ type Device struct {
 	Alias       string          `gorm:"size:128" json:"alias"`
 	Hostname    string          `gorm:"size:128" json:"hostname"`
 	LastIP      string          `gorm:"size:64" json:"last_ip"`
-	DeviceType  string          `gorm:"size:32;default:other" json:"device_type"`
-	Enabled     bool            `gorm:"not null;default:true" json:"enabled"`
-	IsProtected bool            `gorm:"not null;default:false" json:"is_protected"`
+	DeviceType        string          `gorm:"size:32;default:other" json:"device_type"`
+	Enabled           bool            `gorm:"not null;default:true" json:"enabled"`
+	ManualMode        string          `gorm:"size:16;not null;default:auto" json:"manual_mode"` // auto | allow | block
+	ManualIkuaiRuleID string          `gorm:"size:64" json:"manual_ikuai_rule_id,omitempty"`
+	IsProtected       bool            `gorm:"not null;default:false" json:"is_protected"`
 	IsOnline    bool            `gorm:"not null;default:false" json:"is_online"`
 	LastSeenAt  *time.Time      `json:"last_seen_at,omitempty"`
 	Policies    []ControlPolicy `gorm:"foreignKey:DeviceID" json:"policies,omitempty"`

@@ -116,6 +116,7 @@ func (h *DeviceHandler) List(c *gin.Context) {
 		for j := range devices[i].Policies {
 			devices[i].Policies[j].LiveStatus = scheduler.ComputePolicyLiveStatus(
 				devices[i].Enabled,
+				devices[i].ManualMode,
 				&devices[i].Policies[j],
 				now,
 				overrides,
@@ -271,7 +272,12 @@ func (h *DeviceHandler) Toggle(c *gin.Context) {
 	hasRouter := h.db.First(&router, device.RouterID).Error == nil && router.BaseURL != "" && router.Token != ""
 	var client *ikuai.Client
 	if hasRouter {
-		client = ikuai.NewClient(router.BaseURL, router.Token)
+		plainToken, _ := crypto.Decrypt(h.cfg.SecretKey, router.Token)
+		client = ikuai.NewClient(router.BaseURL, plainToken)
+	}
+
+	if !device.Enabled && hasRouter && device.ManualIkuaiRuleID != "" {
+		_ = client.ToggleMacRule(c.Request.Context(), device.ManualIkuaiRuleID, false)
 	}
 
 	hasWatchRest := false
@@ -357,6 +363,155 @@ func (h *DeviceHandler) Toggle(c *gin.Context) {
 	OK(c, device)
 }
 
+// SetManualMode 设置设备级最高优先级手动控制模式：allow（强制允许上网）、block（强制禁止上网）、auto（恢复按规则运行）。
+// 当 mode 为 allow 或 block 时，当前设备的所有管控规则将不执行，由手动模式最高优先级接管。
+func (h *DeviceHandler) SetManualMode(c *gin.Context) {
+	var device domain.Device
+	if err := h.db.Preload("Policies").First(&device, c.Param("id")).Error; err != nil {
+		Err(c, http.StatusNotFound, "控制设备不存在")
+		return
+	}
+
+	var req struct {
+		Mode string `json:"mode" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Err(c, http.StatusBadRequest, "参数错误")
+		return
+	}
+
+	mode := strings.TrimSpace(req.Mode)
+	if mode != "auto" && mode != "allow" && mode != "block" {
+		Err(c, http.StatusBadRequest, "mode 仅支持 allow、block 或 auto")
+		return
+	}
+	if mode == "block" && device.IsProtected {
+		Err(c, http.StatusBadRequest, "该设备已开启防误锁保护，禁止手动断网")
+		return
+	}
+
+	var router domain.Router
+	if err := h.db.First(&router, device.RouterID).Error; err != nil || router.BaseURL == "" || router.Token == "" {
+		Err(c, http.StatusBadRequest, "所属爱快路由器未配置或不存在")
+		return
+	}
+	plainToken, err := crypto.Decrypt(h.cfg.SecretKey, router.Token)
+	if err != nil {
+		Err(c, http.StatusInternalServerError, "解密路由令牌失败")
+		return
+	}
+	client := ikuai.NewClient(router.BaseURL, plainToken)
+
+	switch mode {
+	case "allow":
+		// 强制允许上网：立即停用爱快上该设备的全部规则（包括手动断网规则与所有策略规则）
+		for i := range device.Policies {
+			p := &device.Policies[i]
+			if p.IkuaiRuleID != "" {
+				var toggleErr error
+				switch p.PolicyType {
+				case "block", "watch_rest":
+					toggleErr = client.ToggleMacRule(c.Request.Context(), p.IkuaiRuleID, false)
+				case "qos":
+					toggleErr = client.ToggleQoSMacRule(c.Request.Context(), p.IkuaiRuleID, false)
+				}
+				if toggleErr != nil {
+					Err(c, http.StatusBadGateway, "同步爱快放行失败: "+toggleErr.Error())
+					return
+				}
+			}
+			if h.engine != nil {
+				h.engine.ClearCache(p.ID)
+			}
+		}
+		if device.ManualIkuaiRuleID != "" {
+			if toggleErr := client.ToggleMacRule(c.Request.Context(), device.ManualIkuaiRuleID, false); toggleErr != nil {
+				Err(c, http.StatusBadGateway, "停用手动断网规则失败: "+toggleErr.Error())
+				return
+			}
+		}
+		device.ManualMode = "allow"
+
+	case "block":
+		// 强制禁止上网：通过设备专属手动 MAC 规则立即在爱快断网（无论该设备是否已配置规则）
+		if device.ManualIkuaiRuleID != "" {
+			if toggleErr := client.ToggleMacRule(c.Request.Context(), device.ManualIkuaiRuleID, true); toggleErr != nil {
+				// 若远端已被手动删除，尝试重新创建
+				device.ManualIkuaiRuleID = ""
+			}
+		}
+		if device.ManualIkuaiRuleID == "" {
+			macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
+			if len(macCompact) > 6 {
+				macCompact = macCompact[len(macCompact)-6:]
+			}
+			tag := fmt.Sprintf("ig_%s_m", macCompact)
+			comment := fmt.Sprintf("ig_manual_d%d", device.ID)
+			allDay := []ikuai.TimeItem{{
+				Type:      "weekly",
+				Weekdays:  "1234567",
+				StartTime: "00:00",
+				EndTime:   "23:59",
+				Comment:   "ig_manual_block",
+			}}
+			rowID, createErr := client.CreateMacRule(c.Request.Context(), tag, device.MAC, comment, true, allDay)
+			if createErr != nil {
+				Err(c, http.StatusBadGateway, "在爱快创建强制断网规则失败: "+createErr.Error())
+				return
+			}
+			device.ManualIkuaiRuleID = rowID
+		}
+		for i := range device.Policies {
+			if h.engine != nil {
+				h.engine.ClearCache(device.Policies[i].ID)
+			}
+		}
+		device.ManualMode = "block"
+
+	case "auto":
+		// 恢复按规则运行：逆向删除手动断网规则并立即触发规则引擎重评估
+		if device.ManualIkuaiRuleID != "" {
+			if delErr := client.DeleteMacRule(c.Request.Context(), device.ManualIkuaiRuleID); delErr != nil {
+				// 若删除失败尝试先停用
+				_ = client.ToggleMacRule(c.Request.Context(), device.ManualIkuaiRuleID, false)
+			} else {
+				device.ManualIkuaiRuleID = ""
+			}
+		}
+		device.ManualMode = "auto"
+		for i := range device.Policies {
+			if h.engine != nil {
+				h.engine.ClearCache(device.Policies[i].ID)
+			}
+		}
+	}
+
+	if err := h.db.Save(&device).Error; err != nil {
+		Err(c, http.StatusInternalServerError, "保存设备控制模式失败")
+		return
+	}
+
+	if mode == "auto" && device.Enabled && h.engine != nil {
+		h.engine.Tick(c.Request.Context())
+	}
+
+	rid := device.RouterID
+	did := device.ID
+	act := "device.manual_" + mode
+	var desc string
+	switch mode {
+	case "allow":
+		desc = fmt.Sprintf("手动设置设备「%s」(%s)为「允许上网」（最高优先级，所有规则暂不执行）", device.Alias, device.MAC)
+	case "block":
+		desc = fmt.Sprintf("手动设置设备「%s」(%s)为「禁止上网」（最高优先级，所有规则暂不执行）", device.Alias, device.MAC)
+	default:
+		desc = fmt.Sprintf("取消设备「%s」(%s)的手动覆盖，已恢复按管控规则自动执行", device.Alias, device.MAC)
+	}
+	recordOperation(h.db, c, &rid, &did, device.Alias, act, "device", strconv.FormatUint(uint64(device.ID), 10), desc)
+
+	OK(c, device)
+}
+
 func (h *DeviceHandler) Delete(c *gin.Context) {
 	var device domain.Device
 	if err := h.db.Preload("Policies").First(&device, c.Param("id")).Error; err != nil {
@@ -368,11 +523,18 @@ func (h *DeviceHandler) Delete(c *gin.Context) {
 	cleanedRemote := 0
 	var cleanupErrs []string
 
-	// 逆向清理：删除该设备在爱快 4.0 路由器上的全部规则 + 按设备 MAC 命名空间扫尾
+	// 逆向清理：删除该设备在爱快 4.0 路由器上的全部规则 + 手动断网规则 + 按设备 MAC 命名空间扫尾
 	var router domain.Router
-	if len(device.Policies) > 0 && h.db.First(&router, device.RouterID).Error == nil && router.BaseURL != "" && router.Token != "" {
+	if (len(device.Policies) > 0 || device.ManualIkuaiRuleID != "") && h.db.First(&router, device.RouterID).Error == nil && router.BaseURL != "" && router.Token != "" {
 		plainToken, _ := crypto.Decrypt(h.cfg.SecretKey, router.Token)
-	client := ikuai.NewClient(router.BaseURL, plainToken)
+		client := ikuai.NewClient(router.BaseURL, plainToken)
+		if device.ManualIkuaiRuleID != "" {
+			if delErr := client.DeleteMacRule(c.Request.Context(), device.ManualIkuaiRuleID); delErr != nil {
+				cleanupErrs = append(cleanupErrs, fmt.Sprintf("手动断网规则(%s): %v", device.ManualIkuaiRuleID, delErr))
+			} else {
+				cleanedRemote++
+			}
+		}
 		for _, p := range device.Policies {
 			if p.IkuaiRuleID == "" {
 				continue

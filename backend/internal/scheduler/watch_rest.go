@@ -446,8 +446,8 @@ func (e *WatchRestEngine) evaluateDevice(
 	if err := e.db.First(&device, deviceID).Error; err != nil {
 		return
 	}
-	// 设备总开关停用时，不执行任何控制或计时
-	if !device.Enabled {
+	// 设备总开关停用或处于手动最高优先级模式（允许/禁止）时，不执行该设备的任何规则或计时
+	if !device.Enabled || device.ManualMode == "allow" || device.ManualMode == "block" {
 		return
 	}
 
@@ -741,6 +741,7 @@ func (e *WatchRestEngine) enforceOnRouter(
 // ComputePolicyLiveStatus 计算单条规则当前的实时执行状态与「还有多久即将执行什么操作」。
 func ComputePolicyLiveStatus(
 	deviceEnabled bool,
+	deviceManualMode string,
 	p *domain.ControlPolicy,
 	now time.Time,
 	overrides map[string]string,
@@ -750,6 +751,20 @@ func ComputePolicyLiveStatus(
 			CurrentState:    "paused_device",
 			CurrentLabel:    "设备已停用（当前不受控，正常上网）",
 			NextActionLabel: "启用设备总开关后将立即按此规则生效",
+		}
+	}
+	if deviceManualMode == "allow" {
+		return &domain.PolicyLiveStatus{
+			CurrentState:    "manual_allow",
+			CurrentLabel:    "已手动「允许上网」（最高优先级 · 规则暂不执行）",
+			NextActionLabel: "点击取消「允许上网」或恢复按规则运行后重新生效",
+		}
+	}
+	if deviceManualMode == "block" {
+		return &domain.PolicyLiveStatus{
+			CurrentState:    "manual_block",
+			CurrentLabel:    "已手动「禁止上网」（最高优先级 · 规则暂不执行）",
+			NextActionLabel: "点击取消「禁止上网」或恢复按规则运行后重新生效",
 		}
 	}
 	if !p.Enabled {

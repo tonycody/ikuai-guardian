@@ -21,6 +21,8 @@ import {
   Power,
   Clock,
   Activity,
+  Wifi,
+  WifiOff,
 } from 'lucide-react'
 import {
   ActivityLog,
@@ -101,6 +103,7 @@ function formatWatchRestSummary(p: ControlPolicy) {
 function getLiveStatusTone(state?: string) {
   switch (state) {
     case 'allowed_watching':
+    case 'manual_allow':
       return {
         box: 'bg-emerald-50 border-emerald-200 text-emerald-900',
         dot: 'bg-emerald-500 animate-pulse',
@@ -119,6 +122,7 @@ function getLiveStatusTone(state?: string) {
         sub: 'text-teal-700',
       }
     case 'resting':
+    case 'manual_block':
       return {
         box: 'bg-rose-50 border-rose-200 text-rose-900',
         dot: 'bg-rose-500 animate-pulse',
@@ -374,6 +378,35 @@ export function DevicesPage({ user }: { user: UserInfo }) {
       setMsg({ type: 'err', text: err instanceof Error ? err.message : '创建控制设备失败' })
     } finally {
       setCreatingDevice(false)
+    }
+  }
+
+  const [togglingManualId, setTogglingManualId] = useState<number | null>(null)
+
+  const handleSetManualMode = async (d: ManagedDevice, targetMode: 'allow' | 'block' | 'auto') => {
+    // 再次点击当前已激活的手动按钮 -> 恢复按规则运行（auto）
+    const nextMode = d.manual_mode === targetMode ? 'auto' : targetMode
+    setMsg(null)
+    setTogglingManualId(d.id)
+    try {
+      await apiRequest(`/devices/${d.id}/manual-mode`, {
+        method: 'PATCH',
+        body: JSON.stringify({ mode: nextMode }),
+      })
+      setMsg({
+        type: 'ok',
+        text:
+          nextMode === 'allow'
+            ? `已手动设置「${d.alias}」为「允许上网」（最高优先级，当前设备规则不执行）`
+            : nextMode === 'block'
+              ? `已手动设置「${d.alias}」为「禁止上网」（最高优先级，当前设备规则不执行）`
+              : `已取消「${d.alias}」的手动覆盖，恢复按管控规则自动执行`,
+      })
+      await loadAll(true)
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : '切换设备上网状态失败' })
+    } finally {
+      setTogglingManualId(null)
     }
   }
 
@@ -779,22 +812,64 @@ export function DevicesPage({ user }: { user: UserInfo }) {
 
                   <div className="flex flex-wrap items-center gap-2">
                     {canManage && (
-                      <button
-                        onClick={() => handleToggleDevice(d)}
-                        title={
-                          d.enabled
-                            ? '点击停用设备（规则失效、设备不受控）'
-                            : '点击启用设备（规则实时生效）'
-                        }
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer transition-colors ${
-                          d.enabled
-                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                            : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
-                        }`}
-                      >
-                        <Power className="w-3.5 h-3.5" />
-                        {d.enabled ? '已启用' : '已停用'}
-                      </button>
+                      <>
+                        <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden bg-white">
+                          <button
+                            type="button"
+                            disabled={togglingManualId === d.id}
+                            onClick={() => handleSetManualMode(d, 'allow')}
+                            title={
+                              d.manual_mode === 'allow'
+                                ? '当前已强制允许上网（点击恢复按规则运行）'
+                                : '最高优先级：立即允许该设备上网，挂起所有规则'
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                              d.manual_mode === 'allow'
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-emerald-700 hover:bg-emerald-50'
+                            }`}
+                          >
+                            <Wifi className="w-3.5 h-3.5" />
+                            允许上网
+                          </button>
+                          <div className="w-px bg-slate-200" />
+                          <button
+                            type="button"
+                            disabled={togglingManualId === d.id}
+                            onClick={() => handleSetManualMode(d, 'block')}
+                            title={
+                              d.manual_mode === 'block'
+                                ? '当前已强制禁止上网（点击恢复按规则运行）'
+                                : '最高优先级：立即禁止该设备上网，挂起所有规则'
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                              d.manual_mode === 'block'
+                                ? 'bg-rose-600 text-white'
+                                : 'text-rose-700 hover:bg-rose-50'
+                            }`}
+                          >
+                            <WifiOff className="w-3.5 h-3.5" />
+                            禁止上网
+                          </button>
+                        </div>
+
+                        <button
+                          onClick={() => handleToggleDevice(d)}
+                          title={
+                            d.enabled
+                              ? '点击停用设备（规则失效、设备不受控）'
+                              : '点击启用设备（规则实时生效）'
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer transition-colors ${
+                            d.enabled
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                          }`}
+                        >
+                          <Power className="w-3.5 h-3.5" />
+                          {d.enabled ? '已启用' : '已停用'}
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"
@@ -824,6 +899,40 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     )}
                   </div>
                 </div>
+
+                {/* 手动覆盖最高优先级横幅 */}
+                {(d.manual_mode === 'allow' || d.manual_mode === 'block') && (
+                  <div
+                    className={`rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-medium ${
+                      d.manual_mode === 'allow'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      {d.manual_mode === 'allow' ? (
+                        <Wifi className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <WifiOff className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>
+                        {d.manual_mode === 'allow'
+                          ? '当前处于手动「允许上网」模式（最高优先级），下方所有管控规则暂不执行。'
+                          : '当前处于手动「禁止上网」模式（最高优先级），已强制断网，下方所有管控规则暂不执行。'}
+                      </span>
+                    </div>
+                    {canManage && (
+                      <button
+                        type="button"
+                        disabled={togglingManualId === d.id}
+                        onClick={() => handleSetManualMode(d, 'auto')}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                      >
+                        恢复按规则执行
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* Rule Cards Grid (点击卡片即可弹出修改框) */}
                 {policies.length === 0 ? (

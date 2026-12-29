@@ -75,6 +75,7 @@ func main() {
 				operator.POST("/devices", deviceH.Create)
 				operator.PUT("/devices/:id", deviceH.Update)
 				operator.PATCH("/devices/:id/toggle", deviceH.Toggle)
+				operator.PATCH("/devices/:id/manual-mode", deviceH.SetManualMode)
 				operator.DELETE("/devices/:id", deviceH.Delete)
 
 				operator.POST("/devices/:id/policies", policyH.CreateForDevice)

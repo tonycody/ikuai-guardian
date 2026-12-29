@@ -170,6 +170,8 @@ export interface PolicyLiveStatus {
     | 'allowed_idle'
     | 'paused_policy'
     | 'paused_device'
+    | 'manual_allow'
+    | 'manual_block'
   current_label: string
   next_action_label: string
   next_trigger_at?: string
@@ -209,6 +211,7 @@ export interface ManagedDevice {
   last_ip: string
   device_type: string
   enabled: boolean
+  manual_mode?: 'auto' | 'allow' | 'block'
   is_protected: boolean
   is_online: boolean
   policies?: ControlPolicy[]
