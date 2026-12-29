@@ -317,3 +317,28 @@ func TestWatchRest_StreamingBufferingDebounce(t *testing.T) {
 		t.Fatalf("t4 expected paused watch=60s idle=65s, got %s watch=%ds idle=%ds", st.State, st.AccumulatedWatchSec, st.AccumulatedIdleSec)
 	}
 }
+
+func TestWatchRest_OneMinutePeakWindow(t *testing.T) {
+	eng := NewWatchRestEngine(nil, "", 15*time.Second)
+	t0 := time.Date(2026, 12, 29, 19, 30, 0, 0, time.Local)
+
+	// t0: 1.4 MB/s 视频缓冲
+	if peak := eng.recordTrafficSample1m(1, t0, 1400*1024); peak != 1400*1024 {
+		t.Fatalf("t0 expected 1400KB/s, got %d", peak)
+	}
+	// t0+15s, +30s, +45s: 缓存播放中几乎无流量，但 1 分钟内峰值仍保持 1.4 MB/s
+	if peak := eng.recordTrafficSample1m(1, t0.Add(15*time.Second), 260); peak != 1400*1024 {
+		t.Fatalf("t0+15s expected 1400KB/s, got %d", peak)
+	}
+	if peak := eng.recordTrafficSample1m(1, t0.Add(45*time.Second), 0); peak != 1400*1024 {
+		t.Fatalf("t0+45s expected 1400KB/s, got %d", peak)
+	}
+	// t0+65s: t0 的 1.4MB/s 滑出 1 分钟窗口，窗口内剩余 t0+15s 的 260 B/s（低于阈值）
+	if peak := eng.recordTrafficSample1m(1, t0.Add(65*time.Second), 0); peak != 260 {
+		t.Fatalf("t0+65s expected 260, got %d", peak)
+	}
+	// t0+80s: t0+15s 也滑出窗口，峰值降为 0
+	if peak := eng.recordTrafficSample1m(1, t0.Add(80*time.Second), 0); peak != 0 {
+		t.Fatalf("t0+80s expected 0, got %d", peak)
+	}
+}

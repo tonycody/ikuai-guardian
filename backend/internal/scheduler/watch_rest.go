@@ -333,16 +333,23 @@ type cachedRouterClient struct {
 	client  *ikuai.Client
 }
 
+type trafficSample struct {
+	at  time.Time
+	bps int64
+}
+
 // WatchRestEngine 后台定时评估引擎，每 15 秒轮询在线状态并驱动爱快 4.0 MAC 规则启停。
 // 内部按路由器复用 HTTP Keep-Alive 连接池，每 3 分钟做一次爱快真实规则列表全量防漂移对账。
+// 设备活跃判定基于过去 1 分钟（60 秒）滑动窗口内的峰值流量，只要 1 分钟内有超过设定阈值的流量即视为正在使用。
 type WatchRestEngine struct {
 	db              *gorm.DB
 	secretKey       string
 	interval        time.Duration
 	mu              sync.Mutex
-	lastEnf         map[uint]bool               // policyID -> 上次下发到爱快的 enabled 状态，避免重复 PATCH
+	lastEnf         map[uint]bool                // policyID -> 上次下发到爱快的 enabled 状态，避免重复 PATCH
 	clients         map[uint]*cachedRouterClient // routerID -> 复用的 Keep-Alive HTTP 客户端
-	lastReconcileAt map[uint]time.Time          // routerID -> 上次全量拉取 mac-rules 对账的时间
+	lastReconcileAt map[uint]time.Time           // routerID -> 上次全量拉取 mac-rules 对账的时间
+	trafficHistory  map[uint][]trafficSample     // deviceID -> 最近 1 分钟流量采样滑动窗口
 }
 
 func NewWatchRestEngine(db *gorm.DB, secretKey string, interval time.Duration) *WatchRestEngine {
@@ -356,7 +363,30 @@ func NewWatchRestEngine(db *gorm.DB, secretKey string, interval time.Duration) *
 		lastEnf:         make(map[uint]bool),
 		clients:         make(map[uint]*cachedRouterClient),
 		lastReconcileAt: make(map[uint]time.Time),
+		trafficHistory:  make(map[uint][]trafficSample),
 	}
+}
+
+// recordTrafficSample1m 记录设备当前采样速率并返回过去 1 分钟（60 秒）窗口内的峰值速率（B/s）。
+func (e *WatchRestEngine) recordTrafficSample1m(deviceID uint, now time.Time, currentBps int64) int64 {
+	cutoff := now.Add(-60 * time.Second)
+	old := e.trafficHistory[deviceID]
+	kept := make([]trafficSample, 0, len(old)+1)
+	var peak int64
+	for _, s := range old {
+		if !s.at.Before(cutoff) {
+			kept = append(kept, s)
+			if s.bps > peak {
+				peak = s.bps
+			}
+		}
+	}
+	kept = append(kept, trafficSample{at: now, bps: currentBps})
+	if currentBps > peak {
+		peak = currentBps
+	}
+	e.trafficHistory[deviceID] = kept
+	return peak
 }
 
 func (e *WatchRestEngine) getOrCreateClient(routerID uint, baseURL, rawToken string) *ikuai.Client {
@@ -551,7 +581,21 @@ func (e *WatchRestEngine) evaluateDevice(
 	// 1. 设备级日期+时段窗口聚合：任意 block 命中即断网；否则若存在 allow 规则，命中任意一条即放行
 	deviceWindowAllowed := EvaluateDeviceWindowAllowance(now, cfgs, overrides)
 
-	// 2. 逐条推进计时状态机
+	// 2. 采集设备当前瞬时流量并更新过去 1 分钟（60 秒）滑动窗口峰值
+	deviceOnline := false
+	var currentTrafficBps int64
+	if listErr == nil {
+		if cl, ok := onlineMap[strings.ToUpper(device.MAC)]; ok && cl.IsOnline {
+			deviceOnline = true
+			currentTrafficBps = cl.Upload + cl.Download
+		}
+	}
+	peak1mBps := currentTrafficBps
+	if listErr == nil {
+		peak1mBps = e.recordTrafficSample1m(device.ID, now, currentTrafficBps)
+	}
+
+	// 3. 逐条推进计时状态机（只要 1 分钟内任意一次采样超过设定阈值即认为正在使用）
 	anyResting := false
 	for _, item := range items {
 		var state domain.WatchRestState
@@ -567,14 +611,12 @@ func (e *WatchRestEngine) evaluateDevice(
 		item.prevWatchSec = state.AccumulatedWatchSec
 
 		isActive := false
-		var trafficBps int64
 		if listErr == nil {
-			if cl, ok := onlineMap[strings.ToUpper(device.MAC)]; ok && cl.IsOnline {
-				trafficBps = cl.Upload + cl.Download
-				thresholdBytes := int64(item.cfg.ActiveThresholdKBps) * 1024
-				if thresholdBytes <= 0 || trafficBps >= thresholdBytes {
-					isActive = true
-				}
+			thresholdBytes := int64(item.cfg.ActiveThresholdKBps) * 1024
+			if thresholdBytes <= 0 {
+				isActive = deviceOnline
+			} else if peak1mBps >= thresholdBytes {
+				isActive = true
 			}
 		}
 
@@ -585,7 +627,7 @@ func (e *WatchRestEngine) evaluateDevice(
 			effectiveCfg.CycleEnabled = false
 		}
 
-		EvaluateWatchRestStepWithWindow(&state, effectiveCfg, now, deviceWindowAllowed, isActive, trafficBps)
+		EvaluateWatchRestStepWithWindow(&state, effectiveCfg, now, deviceWindowAllowed, isActive, peak1mBps)
 		if state.State == "resting" {
 			anyResting = true
 		}
@@ -954,7 +996,7 @@ func ComputePolicyLiveStatus(
 
 	trafficHint := ""
 	if state != nil && cfg.CycleEnabled && cfg.WatchLimitMin > 0 {
-		trafficHint = " · 实时流量 " + formatTrafficRate(state.LastTrafficBps)
+		trafficHint = " · 1分钟峰值 " + formatTrafficRate(state.LastTrafficBps)
 	}
 
 	switch stateName {
