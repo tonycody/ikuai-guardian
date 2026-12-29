@@ -4,10 +4,11 @@ import { apiRequest } from '../lib/api'
 
 interface SetupPageProps {
   defaultUsername: string
+  version: string
   onInitialized: () => void
 }
 
-export function SetupPage({ defaultUsername, onInitialized }: SetupPageProps) {
+export function SetupPage({ defaultUsername, version, onInitialized }: SetupPageProps) {
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
@@ -35,7 +36,7 @@ export function SetupPage({ defaultUsername, onInitialized }: SetupPageProps) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
+    <div className="min-h-screen flex flex-col items-center justify-center bg-slate-100 p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-7">
         <div className="flex items-center gap-2.5 mb-2">
           <ShieldCheck className="w-7 h-7 text-emerald-600" />
@@ -100,6 +101,9 @@ export function SetupPage({ defaultUsername, onInitialized }: SetupPageProps) {
           </button>
         </form>
       </div>
+      <p className="mt-5 text-xs text-slate-400 font-mono">
+        ikuai-guardian · {version}
+      </p>
     </div>
   )
 }

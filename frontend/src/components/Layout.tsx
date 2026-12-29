@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react'
+import { ReactNode, useEffect, useRef, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -14,6 +14,8 @@ import {
   Sun,
   Moon,
   Monitor,
+  Check,
+  ChevronDown,
   UserCircle2,
 } from 'lucide-react'
 import { clearToken, UserInfo } from '../lib/api'
@@ -21,6 +23,7 @@ import { applyTheme, getStoredTheme, ThemeMode } from '../lib/theme'
 
 interface LayoutProps {
   user: UserInfo
+  version: string
   onLogout: () => void
   children: ReactNode
 }
@@ -37,14 +40,33 @@ const systemNavItems = [
   { to: '/settings', label: '系统设置', icon: Settings },
 ]
 
-export function Layout({ user, onLogout, children }: LayoutProps) {
+const THEME_OPTIONS: { mode: ThemeMode; label: string; icon: typeof Sun }[] = [
+  { mode: 'light', label: '浅色模式', icon: Sun },
+  { mode: 'dark', label: '深色模式', icon: Moon },
+  { mode: 'system', label: '跟随系统', icon: Monitor },
+]
+
+export function Layout({ user, version, onLogout, children }: LayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [theme, setTheme] = useState<ThemeMode>(getStoredTheme())
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false)
+  const themeMenuRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setThemeMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
 
   const handleThemeChange = (mode: ThemeMode) => {
     setTheme(mode)
     applyTheme(mode)
+    setThemeMenuOpen(false)
   }
 
   const handleLogout = () => {
@@ -53,57 +75,52 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
     navigate('/login')
   }
 
+  const currentThemeOption = THEME_OPTIONS.find((t) => t.mode === theme) ?? THEME_OPTIONS[2]
+  const CurrentThemeIcon = currentThemeOption.icon
+
+  const navLinkClass = ({ isActive }: { isActive: boolean }) =>
+    `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+      isActive
+        ? 'bg-emerald-50 text-emerald-700 font-semibold'
+        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+    }`
+
   return (
     <div className="min-h-screen flex bg-slate-50">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:flex-col w-60 bg-slate-900 text-slate-100 shrink-0">
-        <div className="h-14 flex items-center gap-2.5 px-5 border-b border-slate-800">
-          <ShieldCheck className="w-6 h-6 text-emerald-400" />
-          <span className="font-semibold text-base tracking-tight">爱快守护</span>
+      {/* Desktop Sidebar (自适应浅色/深色主题) */}
+      <aside className="hidden md:flex md:flex-col w-60 bg-white border-r border-slate-200 shrink-0">
+        <div className="h-14 flex items-center gap-2.5 px-5 border-b border-slate-200">
+          <ShieldCheck className="w-6 h-6 text-emerald-600" />
+          <span className="font-semibold text-base tracking-tight text-slate-900">爱快守护</span>
         </div>
         <nav className="flex-1 p-3 flex flex-col justify-between">
           <div className="space-y-1">
             {primaryNavItems.map(({ to, label, icon: Icon }) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={to === '/'}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                    isActive
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`
-                }
-              >
+              <NavLink key={to} to={to} end={to === '/'} className={navLinkClass}>
                 <Icon className="w-4 h-4" />
                 {label}
               </NavLink>
             ))}
           </div>
 
-          <div className="pt-3 mt-3 border-t border-slate-800 space-y-1">
-            <p className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+          <div className="pt-3 mt-3 border-t border-slate-200 space-y-1">
+            <p className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-slate-400">
               基础设施与设置
             </p>
             {systemNavItems.map(({ to, label, icon: Icon }) => (
-              <NavLink
-                key={to}
-                to={to}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                    isActive
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`
-                }
-              >
+              <NavLink key={to} to={to} className={navLinkClass}>
                 <Icon className="w-4 h-4" />
                 {label}
               </NavLink>
             ))}
           </div>
         </nav>
+
+        {/* Sidebar Footer Version */}
+        <div className="px-5 py-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-400">
+          <span>爱快守护</span>
+          <span className="font-mono">版本 {version}</span>
+        </div>
       </aside>
 
       {/* Main Container */}
@@ -127,33 +144,52 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
             </span>
           </div>
 
-          {/* Right Controls: Theme Switcher + User Info + Logout */}
+          {/* Right Controls: Theme Dropdown + User Info + Logout */}
           <div className="flex items-center gap-2.5 sm:gap-3">
-            <div
-              className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs"
-              role="group"
-              aria-label="主题切换"
-            >
-              {[
-                { mode: 'light' as ThemeMode, label: '浅色', icon: Sun },
-                { mode: 'dark' as ThemeMode, label: '深色', icon: Moon },
-                { mode: 'system' as ThemeMode, label: '系统', icon: Monitor },
-              ].map(({ mode, label, icon: Icon }) => (
-                <button
-                  key={mode}
-                  type="button"
-                  title={label}
-                  onClick={() => handleThemeChange(mode)}
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                    theme === mode
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+            {/* Theme Dropdown */}
+            <div className="relative" ref={themeMenuRef}>
+              <button
+                type="button"
+                onClick={() => setThemeMenuOpen((prev) => !prev)}
+                title={`主题：${currentThemeOption.label}`}
+                aria-expanded={themeMenuOpen}
+                aria-haspopup="menu"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+              >
+                <CurrentThemeIcon className="w-4 h-4" />
+                <span className="hidden sm:inline">{currentThemeOption.label}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+
+              {themeMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-36 rounded-xl bg-white border border-slate-200 shadow-lg py-1 z-50"
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">{label}</span>
-                </button>
-              ))}
+                  {THEME_OPTIONS.map(({ mode, label, icon: Icon }) => {
+                    const selected = theme === mode
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleThemeChange(mode)}
+                        className={`w-full flex items-center justify-between px-3 py-2 text-xs transition-colors cursor-pointer ${
+                          selected
+                            ? 'text-emerald-700 bg-emerald-50 font-medium'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Icon className="w-3.5 h-3.5" />
+                          {label}
+                        </span>
+                        {selected && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="h-5 w-px bg-slate-200 hidden sm:block" />
@@ -180,23 +216,22 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
 
         {/* Mobile Drawer */}
         {mobileOpen && (
-          <div className="md:hidden bg-slate-900 text-slate-100 px-3 py-3 space-y-1">
+          <div className="md:hidden bg-white border-b border-slate-200 px-3 py-3 space-y-1">
             {[...primaryNavItems, ...systemNavItems].map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}
                 to={to}
                 end={to === '/'}
                 onClick={() => setMobileOpen(false)}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2 rounded-lg text-sm ${
-                    isActive ? 'bg-emerald-600 text-white' : 'text-slate-300'
-                  }`
-                }
+                className={navLinkClass}
               >
                 <Icon className="w-4 h-4" />
                 {label}
               </NavLink>
             ))}
+            <div className="pt-2 mt-2 border-t border-slate-200 px-3 text-xs text-slate-400 font-mono">
+              ikuai-guardian · {version}
+            </div>
           </div>
         )}
 

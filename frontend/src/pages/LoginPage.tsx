@@ -11,10 +11,11 @@ import {
 
 interface LoginPageProps {
   defaultUsername: string
+  version: string
   onLoginSuccess: (user: UserInfo) => void
 }
 
-export function LoginPage({ defaultUsername, onLoginSuccess }: LoginPageProps) {
+export function LoginPage({ defaultUsername, version, onLoginSuccess }: LoginPageProps) {
   const saved = loadRememberedCreds()
   const [username, setUsername] = useState(saved?.username || defaultUsername)
   const [password, setPassword] = useState(saved?.password || '')
@@ -46,7 +47,7 @@ export function LoginPage({ defaultUsername, onLoginSuccess }: LoginPageProps) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
+    <div className="min-h-screen flex flex-col items-center justify-center bg-slate-100 p-4">
       <div className="w-full max-w-sm bg-white rounded-2xl shadow-sm border border-slate-200 p-7">
         <div className="flex items-center gap-2.5 mb-2">
           <ShieldCheck className="w-7 h-7 text-emerald-600" />
@@ -106,6 +107,9 @@ export function LoginPage({ defaultUsername, onLoginSuccess }: LoginPageProps) {
           </button>
         </form>
       </div>
+      <p className="mt-5 text-xs text-slate-400 font-mono">
+        ikuai-guardian · {version}
+      </p>
     </div>
   )
 }

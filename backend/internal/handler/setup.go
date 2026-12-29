@@ -26,6 +26,7 @@ func (h *SetupHandler) Status(c *gin.Context) {
 	OK(c, gin.H{
 		"initialized":      count > 0,
 		"default_username": h.cfg.DefaultAdminUser,
+		"version":          h.cfg.Version,
 	})
 }
 

@@ -16,18 +16,24 @@ export function App() {
   const [backendDown, setBackendDown] = useState(false)
   const [initialized, setInitialized] = useState(true)
   const [defaultUsername, setDefaultUsername] = useState('admin')
+  const [appVersion, setAppVersion] = useState('0.1.0')
   const [user, setUser] = useState<UserInfo | null>(null)
 
   const bootstrap = async () => {
     setLoading(true)
     setBackendDown(false)
     try {
-      const status = await apiRequest<{ initialized: boolean; default_username?: string }>(
-        '/setup/status',
-      )
+      const status = await apiRequest<{
+        initialized: boolean
+        default_username?: string
+        version?: string
+      }>('/setup/status')
       setInitialized(status.initialized)
       if (status.default_username) {
         setDefaultUsername(status.default_username)
+      }
+      if (status.version) {
+        setAppVersion(status.version)
       }
       if (status.initialized && getToken()) {
         const me = await apiRequest<UserInfo>('/auth/me').catch(() => null)
@@ -73,6 +79,7 @@ export function App() {
     return (
       <SetupPage
         defaultUsername={defaultUsername}
+        version={appVersion}
         onInitialized={() => setInitialized(true)}
       />
     )
@@ -84,7 +91,13 @@ export function App() {
         <Routes>
           <Route
             path="/login"
-            element={<LoginPage defaultUsername={defaultUsername} onLoginSuccess={setUser} />}
+            element={
+              <LoginPage
+                defaultUsername={defaultUsername}
+                version={appVersion}
+                onLoginSuccess={setUser}
+              />
+            }
           />
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
@@ -94,7 +107,7 @@ export function App() {
 
   return (
     <BrowserRouter>
-      <Layout user={user} onLogout={() => setUser(null)}>
+      <Layout user={user} version={appVersion} onLogout={() => setUser(null)}>
         <Routes>
           <Route path="/" element={<DashboardPage user={user} />} />
           <Route path="/routers" element={<RoutersPage user={user} />} />
