@@ -274,3 +274,46 @@ func TestWatchRest_MultiRuleDeviceCoexistence(t *testing.T) {
 		t.Fatal("expected Saturday 13:00 blocked by midday block rule 3")
 	}
 }
+
+func TestWatchRest_StreamingBufferingDebounce(t *testing.T) {
+	// 场景：智能电视播放流媒体视频时，每 15 秒轮询会出现 30 秒低流量缓冲间隙，不应在 watching 和 paused 间闪烁，且应连续计入观看时长
+	cfg := domain.WatchRestConfig{
+		ActionMode:      "allow",
+		ApplyHoliday:    true,
+		AllDay:          true,
+		CycleEnabled:    true,
+		WatchLimitMin:   40,
+		RestDurationMin: 15,
+	}
+
+	t0 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.Local)
+	st := &domain.WatchRestState{State: "idle", LastTickAt: &t0}
+
+	// 15s 活跃下载视频分片 -> watching, 15s
+	t1 := t0.Add(15 * time.Second)
+	EvaluateWatchRestStep(st, cfg, t1, true, true, 1400*1024)
+	if st.State != "watching" || st.AccumulatedWatchSec != 15 {
+		t.Fatalf("t1 expected watching 15s, got %s %ds", st.State, st.AccumulatedWatchSec)
+	}
+
+	// 连续 30s 播放已缓冲内容（低流量）-> 仍在 60s 防抖期内，保持 watching 不闪黄
+	t2 := t1.Add(30 * time.Second)
+	EvaluateWatchRestStep(st, cfg, t2, true, false, 5*1024)
+	if st.State != "watching" {
+		t.Fatalf("t2 expected stay watching during 30s buffer gap, got %s", st.State)
+	}
+
+	// 15s 后再次下载下一段分片 -> 补计刚才的 30s 播放时长 + 本次 15s = 60s
+	t3 := t2.Add(15 * time.Second)
+	EvaluateWatchRestStep(st, cfg, t3, true, true, 1200*1024)
+	if st.State != "watching" || st.AccumulatedWatchSec != 60 {
+		t.Fatalf("t3 expected watching 60s, got %s %ds", st.State, st.AccumulatedWatchSec)
+	}
+
+	// 真正关机超过 60s -> 转为 paused，且不虚增观看时长
+	t4 := t3.Add(65 * time.Second)
+	EvaluateWatchRestStep(st, cfg, t4, true, false, 0)
+	if st.State != "paused" || st.AccumulatedWatchSec != 60 || st.AccumulatedIdleSec != 65 {
+		t.Fatalf("t4 expected paused watch=60s idle=65s, got %s watch=%ds idle=%ds", st.State, st.AccumulatedWatchSec, st.AccumulatedIdleSec)
+	}
+}
