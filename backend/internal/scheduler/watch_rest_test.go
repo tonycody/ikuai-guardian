@@ -216,3 +216,61 @@ func TestWatchRest_DateScopesAndCustomRange(t *testing.T) {
 		t.Fatal("expected holiday 22:30 allowed when block mode only applies to workdays")
 	}
 }
+
+func TestWatchRest_CrossMidnightYesterdayHoliday(t *testing.T) {
+	// 场景：仅工作日 22:00 ~ 次日 07:00 禁止上网（block 模式）
+	// 周五 22:00 开始禁止 -> 周六 02:00 仍属于周五跨午夜的禁止段，应禁止上网！
+	// 周日 02:00 属于周六（节假日）跨午夜，不应禁止上网！
+	curfewCfg := domain.WatchRestConfig{
+		ActionMode:   "block",
+		ApplyWorkday: true,
+		AllDay:       false,
+		StartTime:    "22:00",
+		EndTime:      "07:00",
+	}
+
+	// 2026-12-25 是周五(工作日)，2026-12-26 是周六(节假日)，2026-12-27 是周日(节假日)
+	satEarlyMorning := time.Date(2026, 12, 26, 2, 0, 0, 0, time.Local)
+	sunEarlyMorning := time.Date(2026, 12, 27, 2, 0, 0, 0, time.Local)
+	monEarlyMorning := time.Date(2026, 12, 28, 2, 0, 0, 0, time.Local)
+
+	if IsInAllowedWindowWithOverrides(satEarlyMorning, curfewCfg, nil) {
+		t.Fatal("expected Saturday 02:00 blocked because Friday (workday) 22:00~07:00 curfew spans midnight")
+	}
+	if !IsInAllowedWindowWithOverrides(sunEarlyMorning, curfewCfg, nil) {
+		t.Fatal("expected Sunday 02:00 allowed because Saturday is holiday")
+	}
+	if !IsInAllowedWindowWithOverrides(monEarlyMorning, curfewCfg, nil) {
+		t.Fatal("expected Monday 02:00 allowed because Sunday is holiday")
+	}
+}
+
+func TestWatchRest_MultiRuleDeviceCoexistence(t *testing.T) {
+	// 场景：同一台设备配置了两条 allow 规则 + 一条 block 宵禁规则：
+	// 规则1：工作日 18:00~20:00 允许上网
+	// 规则2：节假日 07:00~21:00 允许上网
+	// 规则3：自定义 2026-12-26 12:00~14:00 午休禁止上网
+	cfgs := []domain.WatchRestConfig{
+		{ActionMode: "allow", ApplyWorkday: true, StartTime: "18:00", EndTime: "20:00"},
+		{ActionMode: "allow", ApplyHoliday: true, StartTime: "07:00", EndTime: "21:00"},
+		{ActionMode: "block", ApplyCustomRange: true, DateStart: "2026-12-26", DateEnd: "2026-12-26", StartTime: "12:00", EndTime: "14:00"},
+	}
+
+	wed19 := time.Date(2026, 12, 30, 19, 0, 0, 0, time.Local) // 周三 19:00 -> 命中规则1，放行
+	wed15 := time.Date(2026, 12, 30, 15, 0, 0, 0, time.Local) // 周三 15:00 -> 两条 allow 均未命中，禁止
+	sat10 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.Local) // 周六 10:00 -> 命中规则2，放行
+	sat13 := time.Date(2026, 12, 26, 13, 0, 0, 0, time.Local) // 周六 13:00 -> 虽命中规则2，但被规则3午休 block 拦截，禁止
+
+	if !EvaluateDeviceWindowAllowance(wed19, cfgs, nil) {
+		t.Fatal("expected Wednesday 19:00 allowed by rule 1")
+	}
+	if EvaluateDeviceWindowAllowance(wed15, cfgs, nil) {
+		t.Fatal("expected Wednesday 15:00 blocked")
+	}
+	if !EvaluateDeviceWindowAllowance(sat10, cfgs, nil) {
+		t.Fatal("expected Saturday 10:00 allowed by rule 2")
+	}
+	if EvaluateDeviceWindowAllowance(sat13, cfgs, nil) {
+		t.Fatal("expected Saturday 13:00 blocked by midday block rule 3")
+	}
+}

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tonycody/ikuai-guardian/backend/internal/config"
+	"github.com/tonycody/ikuai-guardian/backend/internal/crypto"
 	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
 	"github.com/tonycody/ikuai-guardian/backend/internal/ikuai"
 	"github.com/tonycody/ikuai-guardian/backend/internal/scheduler"
@@ -16,11 +18,12 @@ import (
 
 type RouterHandler struct {
 	db     *gorm.DB
+	cfg    *config.Config
 	engine *scheduler.WatchRestEngine
 }
 
-func NewRouterHandler(db *gorm.DB, engine *scheduler.WatchRestEngine) *RouterHandler {
-	return &RouterHandler{db: db, engine: engine}
+func NewRouterHandler(db *gorm.DB, cfg *config.Config, engine *scheduler.WatchRestEngine) *RouterHandler {
+	return &RouterHandler{db: db, cfg: cfg, engine: engine}
 }
 
 func (h *RouterHandler) List(c *gin.Context) {
@@ -84,15 +87,21 @@ func (h *RouterHandler) Create(c *gin.Context) {
 	h.db.Model(&domain.Router{}).Count(&count)
 	isDefault := req.IsDefault || count == 0
 
+	encToken, err := crypto.Encrypt(h.cfg.SecretKey, token)
+	if err != nil {
+		Err(c, http.StatusInternalServerError, "令牌加密失败")
+		return
+	}
+
 	router := domain.Router{
 		Name:      name,
 		BaseURL:   baseURL,
-		Token:     token,
+		Token:     encToken,
 		IsDefault: isDefault,
 		Status:    "unknown",
 	}
 
-	err := h.db.Transaction(func(tx *gorm.DB) error {
+	err = h.db.Transaction(func(tx *gorm.DB) error {
 		if isDefault {
 			if err := tx.Model(&domain.Router{}).Where("is_default = ?", true).Update("is_default", false).Error; err != nil {
 				return err
@@ -144,7 +153,12 @@ func (h *RouterHandler) Update(c *gin.Context) {
 		router.BaseURL = baseURL
 	}
 	if token := strings.TrimSpace(req.Token); token != "" {
-		router.Token = token
+		encToken, err := crypto.Encrypt(h.cfg.SecretKey, token)
+		if err != nil {
+			Err(c, http.StatusInternalServerError, "令牌加密失败")
+			return
+		}
+		router.Token = encToken
 	}
 
 	err := h.db.Transaction(func(tx *gorm.DB) error {
@@ -187,32 +201,37 @@ func (h *RouterHandler) Delete(c *gin.Context) {
 
 	// 逆向清理：只要该路由器存在配置过的托管规则（或已配置连接信息），先清理爱快路由器上的全部 ig_ 托管规则
 	if router.BaseURL != "" && router.Token != "" && (len(policies) > 0 || len(devices) > 0) {
-		client := ikuai.NewClient(router.BaseURL, router.Token)
-		for _, p := range policies {
-			if p.IkuaiRuleID == "" {
-				continue
+		rawToken, decErr := crypto.Decrypt(h.cfg.SecretKey, router.Token)
+		if decErr != nil {
+			cleanupErrs = append(cleanupErrs, "解密路由令牌失败: "+decErr.Error())
+		} else {
+			client := ikuai.NewClient(router.BaseURL, rawToken)
+			for _, p := range policies {
+				if p.IkuaiRuleID == "" {
+					continue
+				}
+				var delErr error
+				switch p.PolicyType {
+				case "block", "watch_rest":
+					delErr = client.DeleteMacRule(c.Request.Context(), p.IkuaiRuleID)
+				case "qos":
+					delErr = client.DeleteQoSMacRule(c.Request.Context(), p.IkuaiRuleID)
+				}
+				if delErr != nil {
+					cleanupErrs = append(cleanupErrs, fmt.Sprintf("规则 %s(%s): %v", p.IkuaiTagName, p.IkuaiRuleID, delErr))
+				} else {
+					cleanedRemote++
+				}
 			}
-			var delErr error
-			switch p.PolicyType {
-			case "block", "watch_rest":
-				delErr = client.DeleteMacRule(c.Request.Context(), p.IkuaiRuleID)
-			case "qos":
-				delErr = client.DeleteQoSMacRule(c.Request.Context(), p.IkuaiRuleID)
-			}
-			if delErr != nil {
-				cleanupErrs = append(cleanupErrs, fmt.Sprintf("规则 %s(%s): %v", p.IkuaiTagName, p.IkuaiRuleID, delErr))
-			} else {
-				cleanedRemote++
-			}
-		}
 
-		// 按 ig_ 前缀全量扫尾，确保路由器上不残留任何本项目创建的孤儿规则
-		swept, sweepErr := client.CleanupManagedRules(c.Request.Context(), func(tag string) bool {
-			return true
-		})
-		cleanedRemote += swept
-		if sweepErr != nil {
-			cleanupErrs = append(cleanupErrs, sweepErr.Error())
+			// 按 ig_ 前缀全量扫尾，确保路由器上不残留任何本项目创建的孤儿规则
+			swept, sweepErr := client.CleanupManagedRules(c.Request.Context(), func(tag string) bool {
+				return true
+			})
+			cleanedRemote += swept
+			if sweepErr != nil {
+				cleanupErrs = append(cleanupErrs, sweepErr.Error())
+			}
 		}
 	}
 
@@ -254,12 +273,18 @@ func (h *RouterHandler) Delete(c *gin.Context) {
 				}
 			}
 		}
+		uid, uname := currentActor(c)
+		rid := router.ID
 		return tx.Create(&domain.AuditLog{
-			Username:   "admin",
+			Category:   "operation",
+			UserID:     uid,
+			Username:   uname,
+			RouterID:   &rid,
 			Action:     "router.delete",
 			TargetType: "router",
 			TargetID:   strconv.FormatUint(uint64(router.ID), 10),
 			Detail:     fmt.Sprintf("删除路由器 %s(%s)，级联清理设备 %d 台、策略 %d 条、爱快远端规则 %d 条 (force=%v)", router.Name, router.BaseURL, len(devices), len(policies), cleanedRemote, force),
+			ClientIP:   c.ClientIP(),
 			Status:     "success",
 		}).Error
 	})
@@ -313,7 +338,12 @@ func (h *RouterHandler) TestConnection(c *gin.Context) {
 		return
 	}
 
-	client := ikuai.NewClient(router.BaseURL, router.Token)
+	rawToken, err := crypto.Decrypt(h.cfg.SecretKey, router.Token)
+	if err != nil {
+		Err(c, http.StatusInternalServerError, "解密路由令牌失败")
+		return
+	}
+	client := ikuai.NewClient(router.BaseURL, rawToken)
 	sysRaw, err := client.Ping(c.Request.Context())
 	if err != nil {
 		h.db.Model(&router).Update("status", "offline")

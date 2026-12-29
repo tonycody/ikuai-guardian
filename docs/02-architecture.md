@@ -2,20 +2,25 @@
 
 ## 1. 架构设计原则
 
-1. **双层管控（Router-Native + App-Orchestrated）**：
-   - **路由器原生层**：周期性断网、周期性限速、L7/域名拦截直接编译为爱快 4.0 原生对象与规则，由路由器内核态实时执行，零额外延迟且断服不失效。
-   - **应用编排层**：临时放行/临时断网倒计时、每日流量/时长配额统计、设备离线/在线状态聚合、多规则状态对账由助手后端调度引擎接管。
+1. **应用编排 + 路由器底层执行（App-Orchestrated, Router-Enforced）**：
+   - 在爱快 4.0 路由器侧，为每条托管规则创建一条极简的全天（`00:00-23:59`, `1234567`）MAC 控制规则（`/api/v4.0/security/mac-rules`）。
+   - 由 `ikuai-guardian` 后端 `WatchRestEngine`（每 15 秒轮询）统一计算中国法定节假日、跨午夜时间窗、设备级多规则聚合以及动态观看/暂停/强制休息状态机，并通过幂等的 `PATCH /api/v4.0/security/mac-rules/{id}`（`enabled: "yes" | "no"`）精准驱动爱快内核态执行通断。
 2. **规则隔离与严格逆向清理（铁律）**：
-   - 所有由 `ikuai-guardian` 托管的爱快规则/对象统一以 `ig_` 为名称前缀（如 `ig_blk_<mac>_<id>`、`ig_qos_<mac>_<id>`、`ig_wr_<mac>_<id>`），确保与用户在爱快原生后台手动配置的规则彻底隔离，绝不误删误改非 `ig_` 规则。
-   - **逆向对称原则**：凡是向爱快创建了任何规则/对象的操作，必须具备对应的逆向删除实现，防止路由器残留脏规则：
-     - **删除路由器**：必须先逆向删除该路由器下全部受控设备的爱快规则，并按 `ig_` 前缀全量扫尾，再级联删除本地设备、规则与状态；
-     - **删除设备**：必须先逆向删除该设备的全部爱快规则，并按 `ig_*_<mac>_*` 扫尾，再级联删除本地记录；
-     - **删除规则**：必须先成功删除爱快对应规则再删本地记录；
-     - **失败拦截保护**：若路由器离线导致远端清理失败，默认中止删除并报错提示，仅在用户显式确认 `force=true` 时才允许强制仅删除本地记录。
-3. **声明式对账（Declarative Reconciliation）**：
-   - 本地数据库作为家庭策略的唯一真实来源（Source of Truth），通过规则编译器将高层业务策略翻译为期望的爱快规则集，与路由器实际规则进行 Diff 对比后增量下发。
-4. **单机轻量化部署**：
-   - 前端静态资源通过 Go `embed.FS` 内嵌至后端二进制，配合 SQLite（WAL 模式）实现单文件/单容器运行，同时保留前后端分离部署与 PostgreSQL 扩展能力。
+   - 所有托管规则统一使用短命名 `ig_<mac后6位>_<policy_id>`（严格 ≤ 15 字符以符合爱快 4.0 实机 `tagname` 长度限制），备注统一为 `ig_managed_p<id>`（规避爱快 `2005` 非法字符限制）。
+   - **逆向对称原则**：
+     - **删除路由器**：先按策略逐条删除爱快远端规则，再调用 `CleanupManagedRules` 按 `ig_` 前缀全量扫尾，最后级联删除本地设备、策略与状态；
+     - **删除设备**：先逐条删除该设备爱快规则，再按 `ig_<mac后6位>_` 前缀扫尾，最后级联删除本地记录；
+     - **删除规则**：先删除爱快对应规则，再删本地记录；
+     - **失败拦截保护**：远端清理失败默认中止删除并报错（HTTP 502），仅在用户二次确认携带 `?force=true` 时才允许仅删本地记录。
+3. **设备级多规则协同聚合**：
+   - 同一台设备上可能同时存在多条规则（例如：工作日允许时段 + 节假日允许时段 + 特定日期禁网时段）。
+   - 调度引擎在每个 Tick 内按 `router_id -> device_id` 分组聚合计算：
+     1. 只要命中任意一条 `block`（禁止上网）规则 → 窗口判定为禁止；
+     2. 否则若该设备存在 `allow`（允许上网）规则，命中任意一条 `allow` 规则即放行，全部未命中则禁止；
+     3. 在窗口放行状态下，仅对当前命中的规则推进计时循环状态机；若任意一条规则处于 `resting`（强制休息），设备整体断网；
+     4. 最终得出设备唯一的 `finalDeviceBlock` 决议，统一同步到该设备下的爱快规则，杜绝多条规则在同一设备上互相打架。
+4. **单机轻量化与可移植性**：
+   - 前端静态资源通过 Go `embed.FS` 内嵌进后端二进制，配合纯 Go SQLite（`glebarez/sqlite`，WAL 模式）实现零 CGO、单容器/单文件即开即用。
 
 ---
 
@@ -23,125 +28,99 @@
 
 ```mermaid
 flowchart TB
-    subgraph Client["客户端层（桌面管理后台 / 手机浏览器）"]
-        UI["React 19 + TypeScript SPA\n(Tailwind CSS + shadcn/ui)"]
+    subgraph Client["客户端层（桌面管理台 / 手机浏览器）"]
+        UI["React 19 + TypeScript SPA\n(Tailwind CSS v4 / 浅色·深色·跟随系统)"]
     end
 
-    subgraph Backend["ikuai-guardian 后端服务（Go / Gin）"]
-        API["HTTP API 网关层\n(REST API + 静态资源托管)"]
-        MW["中间件层\n(JWT 认证 / RBAC 鉴权 / 审计日志 / 限流)"]
+    subgraph Backend["ikuai-guardian 后端服务（Go 1.23+ / Gin）"]
+        API["HTTP API & 静态资源托管\n(/api/v1/* + embed.FS SPA)"]
+        MW["中间件层\n(JWT 认证 / RBAC 角色鉴权)"]
 
-        subgraph Core["核心业务服务层"]
-            AuthSvc["用户与权限服务\n(Auth / RBAC)"]
-            DeviceSvc["设备与成员服务\n(Device / Profile)"]
-            PolicySvc["策略编译与管控服务\n(Policy Compiler)"]
-            MonitorSvc["监控与统计服务\n(Traffic / App Insights)"]
+        subgraph Handlers["业务控制器层 (handler)"]
+            SetupAuth["Setup & Auth\n(初始化 / 30天记住密码)"]
+            RouterH["RouterHandler\n(多路由 CRUD / 连通与MAC模式检测)"]
+            DeviceH["DeviceHandler\n(终端发现 / 受控设备 / 启停总开关)"]
+            PolicyH["PolicyHandler\n(四段式规则 CRUD / 同步)"]
+            HolidayH["HolidayHandler\n(节假日查询 / 手动覆盖 / 触发同步)"]
+            ActivityH["ActivityHandler\n(执行动态 / 操作审计 / CSV导出 / 清理)"]
         end
 
-        subgraph Engine["后台调度与对账引擎"]
-            OverrideJob["临时策略倒计时调度器\n(临时放行/临时断网恢复)"]
-            QuotaJob["流量与时长配额采集器\n(定时轮询 + 超额熔断)"]
-            ReconcileJob["规则状态对账器\n(防漂移 Diff & Sync)"]
+        subgraph Engine["后台调度引擎 (scheduler)"]
+            WatchEngine["WatchRestEngine (每15秒)\n跨午夜节假日 / 设备级聚合 / 观看休息状态机"]
+            HolidaySync["HolidaySyncer (启动+每日)\nholiday-cn 多CDN同步 -> OnHolidaysChanged"]
         end
 
-        SDK["爱快 4.0 API 适配层 (ikuai-sdk)\n(Bearer Auth / nil清洗 / PUT全量合并 / 重试)"]
-        DB[("SQLite (WAL) / PostgreSQL\n策略、用户、设备、配额、审计")]
+        Crypto["AES-256-GCM 凭据加密 (crypto)"]
+        SDK["爱快 4.0 SDK 适配层 (ikuai)\nBearer Auth / nil清洗 / MAC规则CRUD / ig_扫尾"]
+        DB[("SQLite (WAL)\n./data/ikuai-guardian.db")]
+        SecretFile[("持久化密钥\n./data/.jwt_secret")]
     end
 
-    subgraph Router["爱快（iKuai）4.0 路由器"]
-        IKAPI["iKuai Local REST API (/api/v4.0)"]
-        subgraph Native["爱快原生执行引擎"]
-            MAC["MAC 访问控制\n(security/mac-rules)"]
-            QoS["MAC/IP 限速\n(network/qos/mac)"]
-            TimeObj["时间对象\n(time-objects)"]
-            L7["L7应用 & URL过滤\n(security/app-protocols, url-black)"]
-            Mon["终端与流量监控\n(monitoring/*)"]
-        end
+    subgraph External["外部与局域网依赖"]
+        IKAPI["爱快 4.0 路由器 (/api/v4.0)\nclients-online/offline / mac-mode / mac-rules"]
+        CDN["中国节假日数据源\nholiday-cn (多CDN冗余)"]
     end
 
-    UI -->|HTTPS / JSON| API
-    API --> MW --> Core
-    Core --> DB
+    UI -->|HTTP/HTTPS JSON| API
+    API --> MW --> Handlers
+    Handlers --> Crypto
+    Handlers --> DB
+    Handlers --> SDK
+    Engine --> Crypto
     Engine --> DB
-    Core --> SDK
     Engine --> SDK
+    HolidaySync -->|HTTPS| CDN
+    HolidaySync -->|热重算| WatchEngine
     SDK -->|HTTPS Bearer Token| IKAPI
-    IKAPI --> Native
+    Backend -.-> SecretFile
 ```
 
 ---
 
-## 3. 核心业务时序图
+## 3. 核心状态机与执行时序
 
-### 3.1 策略编译与下发流程（周期断网 + 限速）
-
-```mermaid
-sequenceDiagram
-    actor Parent as 家长
-    participant Web as 前端控制台
-    participant Svc as PolicyService
-    participant DB as SQLite/PG
-    participant SDK as iKuai 4.0 SDK
-    participant Router as 爱快 4.0 路由器
-
-    Parent->>Web: 为设备配置周期规则（含跨午夜时段 & 限速）
-    Web->>Svc: PUT /api/v1/devices/{id}/policies (JWT)
-    Svc->>Svc: 校验 RBAC 权限 & 防误锁检查
-    Svc->>Svc: 拆分跨午夜时间段，编译为目标爱快规则集
-    Svc->>DB: 事务保存策略与期望映射关系
-    Svc->>SDK: 同步时间对象 (POST/PUT /api/v4.0/time-objects)
-    SDK->>Router: 请求爱快 API
-    Router-->>SDK: 返回对象 ID / OK
-    Svc->>SDK: Diff 并同步 MAC 断网规则 (/security/mac-rules)
-    Svc->>SDK: Diff 并同步 MAC 限速规则 (/network/qos/mac)
-    SDK->>Router: 执行增量 Create / Update / Delete
-    Router-->>SDK: 返回结果（自动处理 nil JSON 清洗）
-    Svc->>DB: 更新 router_rule_bindings 状态 & 写入审计日志
-    Svc-->>Web: 返回最新管控状态
-```
-
-### 3.2 临时放行（奖励时间）与到期自动恢复
+### 3.1 观看-暂停-强制休息状态机（WatchRestEngine）
 
 ```mermaid
-sequenceDiagram
-    actor Parent as 家长
-    participant Svc as OverrideService
-    participant DB as 数据库
-    participant Sched as 倒计时调度器
-    participant Router as 爱快 4.0 路由器
+stateDiagram-v2
+    [*] --> idle: 初始化
+    idle --> blocked_window: 进入非允许日期/时段
+    blocked_window --> idle: 进入允许窗口(放行)
 
-    Parent->>Svc: 一键“临时放行 30 分钟”
-    Svc->>DB: 写入 temporary_overrides (type=allow, expires_at=now+30m)
-    Svc->>Router: PATCH /security/mac-rules/{rid} {"enabled":"no"}
-    Router-->>Svc: OK（设备立即恢复上网）
-    Svc-->>Parent: 返回倒计时状态
+    idle --> watching: 检测到在线且流量 >= 阈值
+    watching --> watching: 持续累加观看时长
+    watching --> paused: 设备关机或低于阈值(保留已看时长)
+    paused --> watching: 暂停 < 休息时长再开(继续累加)
+    paused --> idle: 暂停 >= 休息时长(观看时长清零)
 
-    Note over Sched: 每 15 秒扫描到期任务
-    Sched->>DB: 查询 status=active 且 expires_at <= now
-    Sched->>Router: PATCH /security/mac-rules/{rid} {"enabled":"yes"}
-    Router-->>Sched: OK（自动恢复原断网策略）
-    Sched->>DB: 标记 override 为 expired & 记录系统审计日志
+    watching --> resting: 累计观看 >= 单次上限(自动断网)
+    resting --> resting: 强制休息倒计时中(保持断网)
+    resting --> idle: 休息时长届满(自动恢复并清零)
+
+    watching --> blocked_window: 离开允许窗口(自动断网并清零)
+    paused --> blocked_window: 离开允许窗口(自动断网并清零)
+    resting --> blocked_window: 离开允许窗口(保持断网)
 ```
+
+### 3.2 跨午夜时段节假日判定规则
+当规则配置跨午夜时段（如工作日 `22:00 ~ 07:00` 禁止上网）：
+- 当日 `22:00 ~ 23:59`：按 **当天** 的工作日/节假日/自定义日期区间判定；
+- 次日 `00:00 ~ 07:00`：按 **前一天（yesterday）** 的工作日/节假日/自定义日期区间判定（例如周五晚 22:00 开始的宵禁，在周六凌晨 02:00 依然按周五工作日属性继续生效）。
 
 ---
 
-## 4. 核心数据模型设计（ER 图）
+## 4. 核心数据模型（ER 图）
 
 ```mermaid
 erDiagram
-    users ||--o{ user_profile_scopes : "授权范围"
+    routers ||--o{ devices : "纳管设备"
+    routers ||--o{ control_policies : "所属路由"
+    devices ||--o{ control_policies : "绑定规则"
+    control_policies ||--o| watch_rest_states : "运行态"
     users ||--o{ audit_logs : "操作记录"
-    profiles ||--o{ user_profile_scopes : "被授权"
-    profiles ||--o{ devices : "拥有设备"
-    devices ||--o{ control_policies : "绑定策略"
-    devices ||--o{ temporary_overrides : "临时覆盖"
-    devices ||--o{ daily_usage_stats : "每日流量时长"
-    time_schedules ||--o{ control_policies : "引用时间周期"
-    control_policies ||--o{ router_rule_bindings : "映射爱快规则"
-    routers ||--o{ router_rule_bindings : "所属路由器"
 
     users {
-        bigint id PK
+        uint id PK
         string username UK
         string password_hash
         string role "super_admin|parent|viewer"
@@ -150,120 +129,93 @@ erDiagram
     }
 
     routers {
-        bigint id PK
+        uint id PK
         string name
         string base_url
-        string encrypted_token
+        string token "AES-256-GCM 密文(enc:v1:...)"
         bool is_default
-        string status "online|offline|auth_error"
-    }
-
-    profiles {
-        bigint id PK
-        string name "如: 小明"
-        string avatar
-        string note
+        string status "online|offline|unknown"
     }
 
     devices {
-        bigint id PK
-        bigint router_id FK
-        bigint profile_id FK "可空"
-        string mac UK
+        uint id PK
+        uint router_id FK "与 mac 组成复合唯一索引"
+        string mac "大写标准 MAC"
         string alias
         string hostname
         string last_ip
         string device_type "phone|tablet|pc|tv|other"
-        bool is_protected "管理员防误锁标记"
+        bool enabled "设备总开关"
+        bool is_protected
         bool is_online
         datetime last_seen_at
     }
 
-    time_schedules {
-        bigint id PK
-        string name
-        string schedule_type "weekly|date"
-        string weekdays "如: 12345"
-        string start_time "HH:MM 或 YYYY-MM-DDTHH:MM"
-        string end_time
-        string ikuai_time_obj_name "对应爱快 time-objects 名称"
-    }
-
     control_policies {
-        bigint id PK
-        bigint device_id FK
-        bigint schedule_id FK "可空(全天生效)"
-        string policy_type "block|qos|l7_block|url_block|quota"
-        int upload_kbps "限速上传 Kbps"
-        int download_kbps "限速下载 Kbps"
-        int daily_quota_mb "每日流量配额"
-        int daily_duration_min "每日时长配额"
-        json extra_config "如 L7 app_proto / 域名列表"
+        uint id PK
+        uint router_id FK
+        uint device_id FK
+        string name
+        string policy_type "watch_rest(统一规则模型)"
+        string ikuai_rule_id "爱快 rowid"
+        string ikuai_tag_name "ig_<mac后6位>_<id>"
+        string sync_status "synced|pending|failed"
+        string sync_error
+        string extra_config "WatchRestConfig JSON"
         bool enabled
-        int priority
     }
 
-    temporary_overrides {
-        bigint id PK
-        bigint device_id FK
-        string action "temp_allow|temp_block|temp_qos"
-        int upload_kbps
-        int download_kbps
-        datetime expires_at
-        string status "active|expired|cancelled"
-        bigint created_by FK
+    watch_rest_states {
+        uint id PK
+        uint policy_id UK
+        uint device_id
+        string state "idle|watching|paused|resting|blocked_window"
+        int accumulated_watch_sec
+        int accumulated_idle_sec
+        datetime rest_until
+        bool last_active
+        int64 last_traffic_bps
+        datetime last_tick_at
     }
 
-    router_rule_bindings {
-        bigint id PK
-        bigint router_id FK
-        bigint policy_id FK
-        string ikuai_resource "mac_rule|qos_mac|l7_rule|url_black|time_obj"
-        string ikuai_rule_id "爱快返回的 rowid"
-        string ikuai_tagname "ig_ 前缀唯一标识"
-        string sync_status "synced|pending|failed|drifted"
-        datetime last_synced_at
-    }
-
-    daily_usage_stats {
-        bigint id PK
-        bigint device_id FK
-        date stat_date
-        bigint total_up_bytes
-        bigint total_down_bytes
-        int active_minutes
+    holiday_overrides {
+        uint id PK
+        string date UK "YYYY-MM-DD"
+        string day_type "holiday|workday"
+        string name
+        string source "auto|manual"
     }
 
     audit_logs {
-        bigint id PK
-        bigint user_id FK
+        uint id PK
+        string category "operation|execution|auth"
+        uint user_id
+        string username
+        uint router_id
+        uint device_id
+        string device_name
         string action
         string target_type
         string target_id
-        json detail
-        string status "success|failed"
+        string detail
+        datetime next_trigger_at
+        string next_trigger_desc
+        string client_ip
+        string status "success|failed|synced"
         datetime created_at
     }
 ```
 
 ---
 
-## 5. 关键安全与稳定性设计
+## 5. 安全与交付架构
 
-### 5.1 认证与权限安全
-- **密码存储**：使用 `Argon2id`（或 `bcrypt` cost=12）加盐哈希。
-- **Token 机制**：短期 Access Token（30 分钟）+ 长期 HttpOnly Refresh Token（7 天，支持服务端吊销）。
-- **爱快凭据保护**：爱快 API Bearer Token 使用 `AES-256-GCM` 加密后存入数据库，密钥通过环境变量 `IG_SECRET_KEY` 注入（未提供时首次启动自动生成持久化密钥文件），前端永不明文回显。
-- **防误锁机制**：自动识别当前请求来源 IP 对应的设备，并允许标记 `is_protected=true`（如家长手机、NAS、管理 PC），阻止对其进行断网或极低限速操作。
+### 5.1 认证、密钥与加密
+- **密码哈希**：`bcrypt` 加盐存储。
+- **持久化签名密钥**：优先读取 `IG_SECRET_KEY`；未配置时首次启动自动生成 32 字节随机十六进制密钥并写入 `./data/.jwt_secret`（权限 `0600`），重启不失效。
+- **路由器 Token 静态加密**：使用基于 `SecretKey`（SHA-256 派生 32 字节密钥）的 `AES-256-GCM` 算法加密存储，密文带 `enc:v1:` 前缀，解密时自动向后兼容旧版明文记录，前端永不返回明文 Token。
+- **MAC 模式安全防护**：测试路由器连通性时同时查询 `/security/mac-mode`，若路由器为白名单模式（`acl_mac=1`），前端给出显式告警而不静默修改路由器全局配置。
 
-### 5.2 爱快 MAC 控制模式冲突防护
-爱快 `/api/v4.0/security/mac-mode` 决定了全局 MAC 控制是 **黑名单模式（`acl_mac=0`）** 还是 **白名单模式（`acl_mac=1`）**：
-- 默认家长控制依赖 **黑名单模式（`acl_mac=0`）**（命中的 MAC 规则即禁止上网）。
-- 系统在连接初始化及每次下发断网规则前，自动检查 `GET /api/v4.0/security/mac-mode`；若检测到路由器当前为白名单模式（`acl_mac=1`），立即在前端给出强提示，绝不静默篡改用户全局模式，避免导致全家断网。
-
-### 5.3 部署架构与 CI/CD 交付
-支持两种主流自托管方式，并以 **GHCR + Docker Compose** 作为标准交付链路：
-1. **Docker Compose + GHCR（推荐）**：
-   - 推送代码至 GitHub `main` 分支或发布 `v*.*.*` Tag 时，GitHub Actions（`.github/workflows/docker-publish.yml`）自动通过 Buildx 构建 `linux/amd64` 与 `linux/arm64` 多架构镜像并推送至 `ghcr.io/<owner>/ikuai-guardian`。
-   - 目标宿主机（NAS / 软路由旁路 / 树莓派）通过 `docker-compose.yml` 直接拉取 GHCR 镜像并挂载 `./data:/app/data` 持久化 SQLite 数据库；内置 `tzdata` 并默认配置 `TZ=Asia/Shanghai`，保障时间周期策略准点触发。
-2. **原生二进制**：直接下载对应 OS/架构的单一可执行文件，配合 systemd / Windows 服务运行，零运行时依赖。
+### 5.2 部署与 CI/CD
+- **GHCR 镜像发布**：`.github/workflows/docker-publish.yml` 仅在推送 **不带 `v` 前缀的语义化版本标签**（如 `0.1.0`、`1.0.0`）或手动触发 `workflow_dispatch` 时构建 `linux/amd64` 与 `linux/arm64` 多架构镜像并推送至 `ghcr.io/<owner>/ikuai-guardian`，日常开发推送 `main` 分支不会产生垃圾镜像版本。
+- **Docker Compose 部署**：通过根目录 `docker-compose.yml` 挂载 `./data:/app/data`，内置 `tzdata` 默认 `TZ=Asia/Shanghai`，保障本地时间与节假日判断准确。

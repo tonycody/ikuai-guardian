@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tonycody/ikuai-guardian/backend/internal/config"
+	"github.com/tonycody/ikuai-guardian/backend/internal/crypto"
 	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
 	"github.com/tonycody/ikuai-guardian/backend/internal/ikuai"
 	"github.com/tonycody/ikuai-guardian/backend/internal/scheduler"
@@ -16,11 +18,12 @@ import (
 
 type DeviceHandler struct {
 	db     *gorm.DB
+	cfg    *config.Config
 	engine *scheduler.WatchRestEngine
 }
 
-func NewDeviceHandler(db *gorm.DB, engine *scheduler.WatchRestEngine) *DeviceHandler {
-	return &DeviceHandler{db: db, engine: engine}
+func NewDeviceHandler(db *gorm.DB, cfg *config.Config, engine *scheduler.WatchRestEngine) *DeviceHandler {
+	return &DeviceHandler{db: db, cfg: cfg, engine: engine}
 }
 
 type discoveredClientItem struct {
@@ -40,7 +43,8 @@ func (h *DeviceHandler) DiscoverClients(c *gin.Context) {
 		return
 	}
 
-	client := ikuai.NewClient(router.BaseURL, router.Token)
+	plainToken, _ := crypto.Decrypt(h.cfg.SecretKey, router.Token)
+	client := ikuai.NewClient(router.BaseURL, plainToken)
 	rawClients, err := client.ListClients(c.Request.Context(), 300)
 	if err != nil {
 		Err(c, http.StatusBadGateway, "从爱快路由器拉取设备列表失败: "+err.Error())
@@ -305,7 +309,7 @@ func (h *DeviceHandler) Toggle(c *gin.Context) {
 				_ = h.db.Save(p).Error
 			} else {
 				// 尚未在爱快创建的规则立即创建下发
-				ph := NewPolicyHandler(h.db, h.engine)
+				ph := NewPolicyHandler(h.db, h.cfg, h.engine)
 				ph.syncPolicyToRouter(c.Request.Context(), &device, p)
 				_ = h.db.Save(p).Error
 			}
@@ -350,7 +354,8 @@ func (h *DeviceHandler) Delete(c *gin.Context) {
 	// 逆向清理：删除该设备在爱快 4.0 路由器上的全部规则 + 按设备 MAC 命名空间扫尾
 	var router domain.Router
 	if len(device.Policies) > 0 && h.db.First(&router, device.RouterID).Error == nil && router.BaseURL != "" && router.Token != "" {
-		client := ikuai.NewClient(router.BaseURL, router.Token)
+		plainToken, _ := crypto.Decrypt(h.cfg.SecretKey, router.Token)
+	client := ikuai.NewClient(router.BaseURL, plainToken)
 		for _, p := range device.Policies {
 			if p.IkuaiRuleID == "" {
 				continue
@@ -405,8 +410,12 @@ func (h *DeviceHandler) Delete(c *gin.Context) {
 		if err := tx.Delete(&device).Error; err != nil {
 			return err
 		}
+		uid, uname := currentActor(c)
 		return tx.Create(&domain.AuditLog{
-			Username:   "admin",
+			Category:   "operation",
+			UserID:     uid,
+			Username:   uname,
+			ClientIP:   c.ClientIP(),
 			Action:     "device.delete",
 			TargetType: "device",
 			TargetID:   strconv.FormatUint(uint64(device.ID), 10),

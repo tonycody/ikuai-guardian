@@ -1,151 +1,112 @@
 # 技术选型与详细技术方案 — ikuai-guardian
 
-## 1. 技术选型决策与对比
+## 1. 技术选型与工程架构
 
-### 1.1 后端语言与框架选型：**Go 1.23+ (`Gin` + `GORM`)**
+### 1.1 后端：**Go 1.23+ (`Gin` + `GORM` + `glebarez/sqlite`)**
+- **为什么选择 Go**：与爱快官方 `ikuai-cli` 同源；单二进制部署、常驻内存 ~25-40MB；原生 goroutine 非常适合 15 秒轮询调度与多路由器并发访问；可直接通过 `embed.FS` 内嵌前端静态产物。
+- **数据库驱动**：选用纯 Go 实现的 `github.com/glebarez/sqlite`（底层 `modernc.org/sqlite`，零 CGO），在 Windows / Linux / ARM64 下均可轻松交叉编译；启动时自动开启 `WAL` 模式与 `busy_timeout=5000`。
 
-| 候选方案 | 优点 | 缺点 | 结论 |
-| --- | --- | --- | --- |
-| **Go (Gin + GORM)** | 与爱快官方 `ikuai-cli` 同源语言；单二进制免依赖；内存占用低（20~40MB）；原生并发适合轮询与定时调度；可直接 `embed` 前端静态资源 | 泛型和 ORM 生态略逊于 Java/TS | **选用（最佳匹配家庭软路由/NAS 场景）** |
-| Node.js / TypeScript (NestJS) | 与前端同语言、类型共享方便 | 内存占用较高（150MB+），打包单二进制不如 Go 轻量 | 备选 |
-| Python (FastAPI) | 开发极快、脚本化能力强 | 部署依赖虚拟环境/镜像较大，多任务并发调度不如 Go 轻巧 | 不选用 |
-
-### 1.2 前端语言与框架选型：**TypeScript + React 19 + Vite + Tailwind CSS + shadcn/ui**
-- **状态与数据请求**：`TanStack Query v5`（负责服务端缓存、在线设备列表定时轮询刷新、乐观更新） + `Zustand`（全局登录态、主题与侧边栏状态）。
-- **表单与校验**：`React Hook Form` + `Zod`（强类型校验 MAC 地址、限速值、时间区间）。
-- **数据可视化**：`Recharts`（轻量、响应式，用于设备流量趋势、应用协议饼图/柱状图）。
-- **移动端适配**：Tailwind 响应式布局 + 底部移动端导航栏（支持手机主屏幕 PWA 快捷方式，方便家长随时一键断网/临时放行）。
-
-### 1.3 数据库选型：**SQLite（默认） + PostgreSQL（可选）**
-- 使用纯 Go SQLite 驱动 `modernc.org/sqlite`（无需 CGO，完美支持 Windows/Linux/ARM64 交叉编译）。
-- 启动时自动开启 `PRAGMA journal_mode=WAL;`、`PRAGMA busy_timeout=5000;`、`PRAGMA foreign_keys=ON;`。
-- 通过 GORM 统一封装数据访问层，配置 `IG_DB_DSN` 即可无缝切换 PostgreSQL。
+### 1.2 前端：**TypeScript + React 19 + Vite + Tailwind CSS v4 + Lucide Icons**
+- **响应式与主题**：基于 Tailwind CSS v4 与 `html.dark` 类名实现 **浅色 / 深色 / 跟随系统** 三态主题切换（状态持久化于 `localStorage`）。
+- **静态内嵌**：`frontend/dist` 构建产物复制到 `backend/web/dist`，由 Go `embed.FS` 统一托管（含 SPA History Fallback），前后端共用同一端口（默认 `:8080`）。
 
 ---
 
 ## 2. 爱快 4.0 SDK 适配层设计（`backend/internal/ikuai`）
 
-通过深入分析 `ikuai-cli` 源码，爱快 4.0 本地 REST API 存在若干必须由 SDK 统一屏蔽的底层细节：
+通过分析 `ikuaidev/ikuai-cli` 源码及实机测试，SDK 层统一屏蔽了爱快 4.0 本地 REST API 的底层细节：
 
-### 2.1 统一协议与容错处理
-1. **基础路径与认证**：统一前缀 `/api/v4.0`，请求头携带 `Authorization: Bearer <token>`、`Content-Type: application/json`。
-2. **自签名 TLS 证书**：爱快路由器本地管理口默认使用自签名 HTTPS 证书，HTTP Client 默认配置 `InsecureSkipVerify: true`（同时支持通过配置开启自定义 CA 校验证书）。
-3. **固件 `nil` 非法 JSON 清洗**：部分爱快 4.0 固件版本会在 JSON 响应中输出裸 `nil`（非标准 `null`）。SDK 需在 `json.Unmarshal` 之前实现状态机式清洗器（跳过字符串引号内部，仅将值位置的裸 `nil` 替换为 `null`，参考 `ikuai-cli/internal/api/client.go` 的 `sanitizeNil`）。
-4. **响应信封归一化**：
-   - 成功判定：`HTTP 2xx` 且 `code == 0 || code == 20000`。
-   - 负载提取：优先读取 `data`，其次读取 `results`（监控类接口如 `/monitoring/cpu` 使用 `results`），创建接口返回顶层 `rowid`（兼容数字和字符串两种类型）。
-   - 常见错误码映射：
-     - `3001`：参数校验错误（解析 `details` 字段精确提示）；
-     - `3007` / `1008`：Token 无效或会话过期（触发路由器状态置为 `auth_error` 并告警）。
-
-### 2.2 全量 PUT 合并更新策略（Read-Modify-Write）
-爱快 4.0 绝大多数资源的 `PUT /api/v4.0/{resource}/{id}` 要求提交**完整字段体**（缺失字段会被重置或报错），而 `PATCH` 仅用于切换 `enabled`（`"yes"`/`"no"`）。
-因此 SDK 统一封装 `UpdateWithMerge` 模式：
-1. 先 `GET /api/v4.0/{resource}/{id}` 获取当前完整对象；
-2. 剔除只读字段（如 `id`），并将空对象 `{}` 类型的 `custom`/`object` 规范化为空数组 `[]`（避免爱快序列化空数组为 `{}` 导致的校验失败）；
-3. 合并本次变更字段后执行 `PUT`。
-
-### 2.3 地址/时间嵌套结构构造器
-爱快 4.0 的 QoS、ACL、L7、MAC 规则广泛使用统一的嵌套对象格式：
-```json
-{
-  "custom": ["AA:BB:CC:DD:EE:FF"],
-  "object": []
-}
-```
-时间字段 `time` 的标准结构：
-```json
-{
-  "custom": [
-    {
-      "type": "weekly",
-      "weekdays": "12345",
-      "start_time": "22:00",
-      "end_time": "23:59",
-      "comment": "ig_managed"
-    }
-  ],
-  "object": []
-}
-```
-SDK 提供强类型结构体 `NestedField` 与 `TimeField` 及辅助构造器，彻底避免手拼 JSON 出错。
+1. **基础路径与认证**：统一请求 `<base_url>/api/v4.0/...`，携带 `Authorization: Bearer <token>`；支持路由器自签名 HTTPS 证书（`InsecureSkipVerify: true`）。
+2. **固件 `nil` 非法 JSON 清洗**：在 `json.Unmarshal` 前通过状态机 `sanitizeNil` 跳过引号内字符串，仅将值位置的裸 `nil` 替换为标准 `null`。
+3. **响应信封归一化**：
+   - 兼容 `code == 0` 与 `code == 20000` 为成功；
+   - 兼容顶层 `rowid` 为整数或字符串；
+   - 解析错误详情 `details`（如 `3001` 参数校验错误、`2005` 非法字符错误）。
+4. **实机验证的规则命名与字段约束**：
+   - `tagname`：实机存在严格长度限制（超过约 16 字符触发 `3001: 参数错误: tagname`），因此统一规范为 **`ig_<mac后6位>_<policyID>`**（例如 `ig_391021_3`，长度 ≤ 15 字符）。
+   - `comment`：实机禁止包含 `[`、`]`、`=` 以及空格（否则触发 `2005: Invalid characters`），因此统一规范为 **`ig_managed_p<policyID>`**（仅字母数字下划线）。
+5. **对称逆向清理（`CleanupManagedRules`）**：
+   - 通过 `GET /security/mac-rules`（以及历史兼容的 `/network/qos/mac`）枚举路由器上所有规则，严格按 `strings.HasPrefix(tagname, "ig_")` 过滤并删除匹配目标，绝不触碰任何非 `ig_` 用户规则。
 
 ---
 
-## 3. 核心业务模块技术方案
+## 3. 核心调度与业务实现
 
-### 3.1 跨午夜时间段自动拆分算法
-用户在前端配置一条“每周一至周五 22:00 到次日 07:00 断网”的规则时，爱快单条时间段要求 `start_time < end_time`。
-策略编译器（Policy Compiler）自动处理：
-- 若 `start_time <= end_time`：直接生成 1 条规则片段。
-- 若 `start_time > end_time`（跨午夜）：
-  1. 当日片段：`weekdays` 不变，`start_time` ~ `23:59`；
-  2. 次日片段：`weekdays` 整体循环右移 1 天（如 `12345` -> `23456`，`7` -> `1`），`00:00` ~ `end_time`。
+### 3.1 后台调度引擎（`backend/internal/scheduler`）
 
-### 3.2 爱快规则命名规范与防污染机制
-所有由 `ikuai-guardian` 创建的爱快规则均遵守统一命名规范：
-- 时间对象：`ig_t_{schedule_id}`
-- MAC 断网规则：`ig_blk_{mac_compact}_{policy_id}`
-- MAC 限速规则：`ig_qos_{mac_compact}_{policy_id}`
-- L7 应用拦截：`ig_l7_{mac_compact}_{policy_id}`
-- URL 黑名单：`ig_url_{mac_compact}_{policy_id}`
-- `comment` 字段统一携带元数据标记：`[ikuai-guardian] device=<alias> policy=<id>`
-
-**规则对账器（Reconciler）逻辑**：
-- 定期（默认每 5 分钟）拉取爱快上以 `ig_` 开头的规则列表，与本地 `router_rule_bindings` 表比对：
-  - 本地存在但路由器缺失 -> 标记 `drifted`，支持自动重建或人工一键修复；
-  - 路由器存在多余的 `ig_` 孤儿规则 -> 自动清理；
-  - 非 `ig_` 规则 -> **完全只读忽略，绝不触碰**。
-
-### 3.3 后台调度任务清单（`robfig/cron`）
-
-| 任务名称 | 执行频率 | 职责 |
+| 组件 | 触发机制 | 核心职责 |
 | --- | --- | --- |
-| `DeviceSyncJob` | 每 30 秒 | 拉取 `/monitoring/clients-online` 与 `clients-offline`，更新设备在线状态、IP、实时速率与 `last_seen_at` |
-| `OverrideExpiryJob` | 每 15 秒 | 扫描已到期的 `temporary_overrides`，自动恢复原规则（`PATCH enabled`）并更新状态 |
-| `QuotaMonitorJob` | 每 1 分钟 | 采集在线受控设备的累计流量（`/monitoring/clients-traffic-summary`）与活跃分钟数，超额自动触发断网或降速 |
-| `QuotaDailyResetJob` | 每日 00:00:05 | 重置因昨日配额超限被触发的临时限制规则，开启新一天统计 |
-| `RuleReconcileJob` | 每 5 分钟 | 检测路由器连通性、MAC 模式及 `ig_` 规则漂移状态 |
+| **`WatchRestEngine`** | 每 15 秒 Tick + 策略/设备/节假日变更立即触发 | 按路由器批量拉取在线终端流量 → 按设备聚合全部启用规则 → 计算跨午夜日期与时段窗口 → 推进观看/暂停/强制休息状态机 → 幂等下发 `PATCH /security/mac-rules/{id}` → 状态切换时写入 `execution` 执行动态与下次触发时间 |
+| **`HolidaySyncer`** | 启动后立即执行 + 每 24 小时定时执行 + 手动接口触发 | 从 `holiday-cn` 多 CDN 源（jsdelivr / fastly / github raw）拉取当年与次年法定节假日及调休清单，写入 `source=auto` 记录（不覆盖 `source=manual`），完成后调用 `WatchRestEngine.OnHolidaysChanged()` 立即重算全部规则 |
+
+### 3.2 四段式规则数据结构（`WatchRestConfig`）
+存储在 `control_policies.extra_config`（JSON）：
+```json
+{
+  "action_mode": "allow",
+  "apply_workday": false,
+  "apply_holiday": true,
+  "apply_custom_range": false,
+  "date_start": "",
+  "date_end": "",
+  "all_day": false,
+  "start_time": "07:00",
+  "end_time": "21:00",
+  "cycle_enabled": true,
+  "watch_limit_min": 40,
+  "rest_duration_min": 15,
+  "active_threshold_kbps": 50
+}
+```
+- 支持向后兼容旧版 `date_scope` / `block_workdays` / `holiday_all_day` 字段（通过 `normalizeWatchRestConfig` 自动归一化）。
+
+### 3.3 凭据加密与持久化密钥（`backend/internal/crypto` & `config`）
+- `config.Load()`：优先读取 `IG_SECRET_KEY`，若为空则读取或自动生成 `<db_dir>/.jwt_secret`（32 字节随机 hex，权限 `0600`），确保容器重建/进程重启后登录态与加密密钥持续一致。
+- `crypto.Encrypt` / `crypto.Decrypt`：使用 `SHA-256(SecretKey)` 派生 32 字节密钥执行 `AES-256-GCM` 加密，密文格式 `enc:v1:<base64(nonce+ciphertext)>`；解密时若不带 `enc:v1:` 前缀则按明文返回，平滑兼容历史数据。
 
 ---
 
-## 4. 后端 REST API 规划（`/api/v1`）
+## 4. 后端 REST API 清单（`/api/v1`）
 
-| 模块 | 方法与路径 | 说明 | 最低权限 |
+| 模块 | 方法与路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
-| **认证** | `POST /api/v1/auth/login` | 用户登录，签发 JWT + Refresh Cookie | 公开 |
-| | `POST /api/v1/auth/refresh` | 刷新 Access Token | 登录态 |
-| | `POST /api/v1/auth/logout` | 注销登录 | 登录态 |
-| | `GET /api/v1/auth/me` | 获取当前用户信息与权限 | 登录态 |
-| **系统初始化** | `GET /api/v1/setup/status` | 检查是否已完成首次初始化 | 公开 |
-| | `POST /api/v1/setup/init` | 初始化超管账号与默认爱快路由器 | 仅未初始化时 |
-| **用户管理** | `GET/POST /api/v1/admin/users` | 后台用户列表与创建 | `super_admin` |
-| | `PUT/DELETE /api/v1/admin/users/:id` | 修改角色/范围/密码、删除用户 | `super_admin` |
-| **路由器管理** | `GET/PUT /api/v1/admin/routers/:id` | 查看/更新爱快地址与 Token | `super_admin` |
-| | `POST /api/v1/admin/routers/:id/test` | 测试爱快 API 连通性与 MAC 模式 | `super_admin` |
-| **设备与成员** | `GET /api/v1/devices` | 获取设备列表（支持在线/受控筛选） | `viewer` |
-| | `POST /api/v1/devices/sync` | 立即触发从爱快同步设备 | `parent` |
-| | `PUT /api/v1/devices/:id` | 更新设备备注、类型、所属成员、防误锁 | `parent` |
-| | `GET /api/v1/devices/:id/insights` | 获取单设备实时速率、应用协议与流量趋势 | `viewer` |
-| | `GET/POST/PUT/DELETE /api/v1/profiles` | 家庭成员 CRUD 及批量管控 | `parent` |
-| **控制与策略** | `POST /api/v1/devices/:id/block` | 一键断网 / 恢复上网 | `parent` |
-| | `POST /api/v1/devices/:id/qos` | 快捷设置/取消设备上下行限速 | `parent` |
-| | `POST /api/v1/devices/:id/override` | 创建临时放行或临时断网（指定分钟数） | `parent` |
-| | `DELETE /api/v1/devices/:id/override` | 提前结束当前临时覆盖 | `parent` |
-| | `GET/POST/PUT/DELETE /api/v1/schedules` | 时间周期模板 CRUD | `parent` |
-| | `GET/POST/PUT/DELETE /api/v1/policies` | 设备周期策略 CRUD（自动下发爱快） | `parent` |
-| **对账与审计** | `POST /api/v1/reconcile` | 手动触发爱快规则状态对账与修复 | `parent` |
-| | `GET /api/v1/audit-logs` | 分页查询操作审计日志 | `super_admin` |
+| **健康检查** | `GET /api/v1/health` | 返回服务状态与版本号（`0.1.0`） | 公开 |
+| **系统初始化** | `GET /api/v1/setup/status` | 检查是否已完成首次初始化及默认用户名 | 公开 |
+| | `POST /api/v1/setup/init` | 首次设定管理员密码（可同时添加初始路由） | 仅未初始化时 |
+| **认证** | `POST /api/v1/auth/login` | 登录（支持 `remember_me` 签发 30 天 JWT） | 公开 |
+| | `GET /api/v1/auth/me` | 获取当前登录用户信息 | 登录态 |
+| | `POST /api/v1/auth/logout` | 退出登录并记录审计日志 | 登录态 |
+| **概览** | `GET /api/v1/dashboard/summary` | 汇总路由器、受控设备、规则及状态统计 | 登录态 |
+| **路由器管理** | `GET /api/v1/routers` | 获取已配置的爱快路由器列表（Token 脱敏） | 登录态 |
+| | `POST /api/v1/routers` | 添加爱快路由器（Token AES-GCM 加密入库） | `super_admin` |
+| | `PUT /api/v1/routers/:id` | 更新路由器地址、名称、Token 或默认标记 | `super_admin` |
+| | `DELETE /api/v1/routers/:id` | 逆向清理爱快 `ig_` 规则并级联删除路由（支持 `?force=true`） | `super_admin` |
+| | `POST /api/v1/routers/:id/default` | 设为默认路由器 | `super_admin` |
+| | `POST /api/v1/routers/:id/test` | 测试爱快连通性并返回 `mac_mode` 供前端校验 | `super_admin` |
+| | `GET /api/v1/routers/:id/discover-clients` | 从指定路由器拉取在线与离线终端列表 | 登录态 |
+| **设备与规则** | `GET /api/v1/devices` | 获取受控设备列表（含关联规则与实时计时状态） | 登录态 |
+| | `POST /api/v1/devices` | 从路由认领并创建受控设备 | `parent`+ |
+| | `PUT /api/v1/devices/:id` | 编辑设备别名、类型或保护标记 | `parent`+ |
+| | `PATCH /api/v1/devices/:id/toggle` | 切换设备总开关（停用时立即暂停全部爱快规则） | `parent`+ |
+| | `DELETE /api/v1/devices/:id` | 逆向清理设备爱快规则并删除设备（支持 `?force=true`） | `parent`+ |
+| | `POST /api/v1/devices/:id/policies` | 为设备创建四段式管控规则并同步至爱快 | `parent`+ |
+| | `PUT /api/v1/devices/:id/policies/:policyId` | 修改已有规则配置并立即重算同步 | `parent`+ |
+| | `PATCH /api/v1/devices/:id/policies/:policyId/toggle` | 单独启用/停用某条规则 | `parent`+ |
+| | `DELETE /api/v1/devices/:id/policies/:policyId` | 逆向删除爱快规则并删除本地记录（支持 `?force=true`） | `parent`+ |
+| **节假日管理** | `GET /api/v1/holidays` | 查询节假日与调休清单（支持 `?year=`） | 登录态 |
+| | `POST /api/v1/holidays` | 新增/更新手动节假日覆盖（触发引擎热重算） | `parent`+ |
+| | `DELETE /api/v1/holidays/:id` | 删除指定覆盖记录（触发引擎热重算） | `parent`+ |
+| | `POST /api/v1/holidays/sync` | 手动触发从中国法定节假日数据源同步 | `parent`+ |
+| **行为动态与审计** | `GET /api/v1/activities` | 分页与多条件查询执行动态与操作/登录审计 | 登录态 |
+| | `GET /api/v1/activities/export` | 按当前筛选条件导出 UTF-8 CSV 审计日志 | 登录态 |
+| | `DELETE /api/v1/activities/prune` | 清理指定天数（默认 30 天）前的历史日志 | `super_admin` |
 
 ---
 
-## 5. 工程规范与测试策略
+## 5. 测试与 CI/CD 规范
 
-1. **后端测试**：
-   - 使用 Go `httptest.Server` 编写爱快 4.0 Mock Server，覆盖 `nil` JSON 清洗、Token 过期错误码、全量 PUT 合并、跨午夜时间拆分与规则 Diff 逻辑的单元测试。
-2. **配置管理**：
-   - 全部运行配置支持环境变量覆盖（`IG_ADDR`、`IG_DB_PATH`、`IG_SECRET_KEY`、`IG_LOG_LEVEL`），提供 `.env.example`。
-3. **构建与 CI/CD 发布（GHCR + Docker Compose）**：
-   - 根目录提供多阶段 `Dockerfile`（Go 静态编译 `CGO_ENABLED=0` + `alpine:3.21` 运行时，含 `ca-certificates` 与 `tzdata`；Phase 2 接入前端后启用 `frontend-builder` 阶段将静态产物通过 `embed.FS` 内嵌进后端二进制）。
-   - 配置 GitHub Actions（`.github/workflows/docker-publish.yml`），使用 `GITHUB_TOKEN` 自动登录 `ghcr.io`，通过 `docker/build-push-action` + `type=gha` 缓存自动构建并推送 `linux/amd64` 和 `linux/arm64` 双架构镜像。
-   - 根目录提供生产级 `docker-compose.yml`（默认拉取 GHCR 镜像）及 `deploy/docker-compose.local.yml`（本地构建覆盖配置）。
+1. **后端单元测试**：覆盖观看/暂停/清零/强制休息状态机、跨午夜前一天节假日判定、同设备多规则协同聚合、节假日覆盖、自定义日期区间等核心逻辑（`go test -v ./...`）。
+2. **环境变量**：支持 `IG_ADDR`、`IG_DB_PATH`、`IG_SECRET_KEY`、`IG_DEFAULT_ADMIN_USER`、`IG_LOG_LEVEL`（见 `.env.example`）。
+3. **发布流程**：
+   - 版本号不带 `v` 前缀（如 `0.1.0`）；
+   - 推送语义化标签 `git tag 0.1.0 && git push origin 0.1.0` 或在 GitHub Actions 手动运行 `workflow_dispatch`，自动构建并推送 `linux/amd64` + `linux/arm64` 镜像到 GHCR。

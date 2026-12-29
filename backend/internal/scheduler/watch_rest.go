@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tonycody/ikuai-guardian/backend/internal/crypto"
 	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
 	"github.com/tonycody/ikuai-guardian/backend/internal/ikuai"
 	"gorm.io/gorm"
@@ -85,7 +86,35 @@ func isDateMatched(day time.Time, cfg domain.WatchRestConfig, isHoliday bool) bo
 	return false
 }
 
-// isMatchedRuleWindow 判断当前时刻是否命中规则配置的「日期 + 时段」。
+// isMatchedRuleWindowWithOverrides 判断当前时刻是否命中规则配置的「日期 + 时段」。
+// 跨午夜时段（如 22:00 ~ 07:00）在次日凌晨段（hhmm <= end）会按「前一天」的节假日属性判定。
+func isMatchedRuleWindowWithOverrides(now time.Time, cfg domain.WatchRestConfig, overrides map[string]string) bool {
+	cfg = normalizeWatchRestConfig(cfg)
+	todayHoliday := IsHoliday(now, overrides)
+	if cfg.AllDay {
+		return isDateMatched(now, cfg, todayHoliday)
+	}
+	start := strings.TrimSpace(cfg.StartTime)
+	end := strings.TrimSpace(cfg.EndTime)
+	if start == "" || end == "" {
+		return isDateMatched(now, cfg, todayHoliday)
+	}
+	hhmm := now.Format("15:04")
+	if start <= end {
+		return isDateMatched(now, cfg, todayHoliday) && hhmm >= start && hhmm <= end
+	}
+	// 跨午夜时段（如 22:00 ~ 07:00）
+	if hhmm >= start {
+		return isDateMatched(now, cfg, todayHoliday)
+	}
+	if hhmm <= end {
+		yesterday := now.AddDate(0, 0, -1)
+		return isDateMatched(yesterday, cfg, IsHoliday(yesterday, overrides))
+	}
+	return false
+}
+
+// isMatchedRuleWindow 兼容旧签名（不传 overrides 时以入参 isHoliday 判定）。
 func isMatchedRuleWindow(now time.Time, cfg domain.WatchRestConfig, isHoliday bool) bool {
 	cfg = normalizeWatchRestConfig(cfg)
 	if cfg.AllDay {
@@ -100,7 +129,6 @@ func isMatchedRuleWindow(now time.Time, cfg domain.WatchRestConfig, isHoliday bo
 	if start <= end {
 		return isDateMatched(now, cfg, isHoliday) && hhmm >= start && hhmm <= end
 	}
-	// 跨午夜时段（如 22:00 ~ 07:00）
 	if hhmm >= start {
 		return isDateMatched(now, cfg, isHoliday)
 	}
@@ -108,6 +136,16 @@ func isMatchedRuleWindow(now time.Time, cfg domain.WatchRestConfig, isHoliday bo
 		return isDateMatched(now.AddDate(0, 0, -1), cfg, isHoliday)
 	}
 	return false
+}
+
+// IsInAllowedWindowWithOverrides 使用完整节假日表判断单条规则在当前时刻是否允许上网。
+func IsInAllowedWindowWithOverrides(now time.Time, cfg domain.WatchRestConfig, overrides map[string]string) bool {
+	cfg = normalizeWatchRestConfig(cfg)
+	matched := isMatchedRuleWindowWithOverrides(now, cfg, overrides)
+	if cfg.ActionMode == "block" {
+		return !matched
+	}
+	return matched
 }
 
 // IsInAllowedWindow 判断当前时刻设备是否处于「允许上网」状态：
@@ -122,12 +160,51 @@ func IsInAllowedWindow(now time.Time, cfg domain.WatchRestConfig, isHoliday bool
 	return matched
 }
 
+// EvaluateDeviceWindowAllowance 聚合同一台设备上全部启用规则的日期+时段窗口：
+// 1. 任意一条「禁止上网(block)」规则命中当前日期+时段 -> 禁止上网 (false)
+// 2. 若存在「允许上网(allow)」规则，只要命中任意一条即允许上网 (true)；全部未命中则禁止上网 (false)
+// 3. 若不存在 allow 规则且未命中任何 block 规则 -> 允许上网 (true)
+func EvaluateDeviceWindowAllowance(now time.Time, cfgs []domain.WatchRestConfig, overrides map[string]string) bool {
+	hasAllow := false
+	anyAllowMatched := false
+	for _, raw := range cfgs {
+		cfg := normalizeWatchRestConfig(raw)
+		matched := isMatchedRuleWindowWithOverrides(now, cfg, overrides)
+		if cfg.ActionMode == "block" {
+			if matched {
+				return false
+			}
+		} else {
+			hasAllow = true
+			if matched {
+				anyAllowMatched = true
+			}
+		}
+	}
+	if hasAllow {
+		return anyAllowMatched
+	}
+	return true
+}
+
 // EvaluateWatchRestStep 执行单次状态机推进，返回当前是否应对设备实施断网（shouldBlock）。
 func EvaluateWatchRestStep(
 	state *domain.WatchRestState,
 	cfg domain.WatchRestConfig,
 	now time.Time,
 	isHoliday bool,
+	isActive bool,
+	trafficBps int64,
+) (shouldBlock bool) {
+	return EvaluateWatchRestStepWithWindow(state, cfg, now, IsInAllowedWindow(now, cfg, isHoliday), isActive, trafficBps)
+}
+
+// EvaluateWatchRestStepWithWindow 基于已计算好的窗口放行结果执行单次状态机推进。
+func EvaluateWatchRestStepWithWindow(
+	state *domain.WatchRestState,
+	cfg domain.WatchRestConfig,
+	now time.Time,
+	windowAllowed bool,
 	isActive bool,
 	trafficBps int64,
 ) (shouldBlock bool) {
@@ -147,7 +224,7 @@ func EvaluateWatchRestStep(
 	state.LastTrafficBps = trafficBps
 
 	// 1. 检查是否处于允许使用的日期与时间窗口
-	if !IsInAllowedWindow(now, cfg, isHoliday) {
+	if !windowAllowed {
 		state.State = "blocked_window"
 		state.AccumulatedWatchSec = 0
 		state.AccumulatedIdleSec = 0
@@ -233,20 +310,22 @@ func EvaluateWatchRestStep(
 
 // WatchRestEngine 后台定时评估引擎，每 15 秒轮询并驱动爱快 4.0 MAC 规则启停。
 type WatchRestEngine struct {
-	db       *gorm.DB
-	interval time.Duration
-	mu       sync.Mutex
-	lastEnf  map[uint]bool // policyID -> 上次下发到爱快的 enabled 状态，避免重复 PATCH
+	db        *gorm.DB
+	secretKey string
+	interval  time.Duration
+	mu        sync.Mutex
+	lastEnf   map[uint]bool // policyID -> 上次下发到爱快的 enabled 状态，避免重复 PATCH
 }
 
-func NewWatchRestEngine(db *gorm.DB, interval time.Duration) *WatchRestEngine {
+func NewWatchRestEngine(db *gorm.DB, secretKey string, interval time.Duration) *WatchRestEngine {
 	if interval <= 0 {
 		interval = 15 * time.Second
 	}
 	return &WatchRestEngine{
-		db:       db,
-		interval: interval,
-		lastEnf:  make(map[uint]bool),
+		db:        db,
+		secretKey: secretKey,
+		interval:  interval,
+		lastEnf:   make(map[uint]bool),
 	}
 }
 
@@ -307,7 +386,6 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 	}
 
 	now := time.Now()
-	isHoliday := IsHoliday(now, overrides)
 
 	for routerID, rPolicies := range byRouter {
 		var router domain.Router
@@ -315,7 +393,13 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 			continue
 		}
 
-		client := ikuai.NewClient(router.BaseURL, router.Token)
+		rawToken, decErr := crypto.Decrypt(e.secretKey, router.Token)
+		if decErr != nil {
+			log.Printf("[watch-rest] decrypt router %d token failed: %v", router.ID, decErr)
+			continue
+		}
+
+		client := ikuai.NewClient(router.BaseURL, rawToken)
 		clients, listErr := client.ListClients(ctx, 300)
 		onlineMap := make(map[string]ikuai.DiscoveredClient, len(clients))
 		if listErr == nil {
@@ -324,25 +408,39 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 			}
 		}
 
+		// 按设备聚合规则，确保同一台设备上的多条规则（如工作日允许 + 节假日允许）协同生效而不互相打架
+		byDevice := make(map[uint][]*domain.ControlPolicy)
 		for i := range rPolicies {
 			p := &rPolicies[i]
-			e.evaluateSingle(ctx, client, p, onlineMap, listErr, now, isHoliday, overrides)
+			byDevice[p.DeviceID] = append(byDevice[p.DeviceID], p)
+		}
+
+		for deviceID, dPolicies := range byDevice {
+			e.evaluateDevice(ctx, client, deviceID, dPolicies, onlineMap, listErr, now, overrides)
 		}
 	}
 }
 
-func (e *WatchRestEngine) evaluateSingle(
+type evaluatedPolicyItem struct {
+	policy     *domain.ControlPolicy
+	cfg        domain.WatchRestConfig
+	state      domain.WatchRestState
+	prevState  string
+	isNewState bool
+}
+
+func (e *WatchRestEngine) evaluateDevice(
 	ctx context.Context,
 	client *ikuai.Client,
-	p *domain.ControlPolicy,
+	deviceID uint,
+	dPolicies []*domain.ControlPolicy,
 	onlineMap map[string]ikuai.DiscoveredClient,
 	listErr error,
 	now time.Time,
-	isHoliday bool,
 	overrides map[string]string,
 ) {
 	var device domain.Device
-	if err := e.db.First(&device, p.DeviceID).Error; err != nil {
+	if err := e.db.First(&device, deviceID).Error; err != nil {
 		return
 	}
 	// 设备总开关停用时，不执行任何控制或计时
@@ -350,49 +448,78 @@ func (e *WatchRestEngine) evaluateSingle(
 		return
 	}
 
-	var cfg domain.WatchRestConfig
-	if err := json.Unmarshal([]byte(p.ExtraConfig), &cfg); err != nil {
+	items := make([]*evaluatedPolicyItem, 0, len(dPolicies))
+	cfgs := make([]domain.WatchRestConfig, 0, len(dPolicies))
+	for _, p := range dPolicies {
+		var cfg domain.WatchRestConfig
+		if err := json.Unmarshal([]byte(p.ExtraConfig), &cfg); err != nil {
+			continue
+		}
+		cfg = normalizeWatchRestConfig(cfg)
+		items = append(items, &evaluatedPolicyItem{policy: p, cfg: cfg})
+		cfgs = append(cfgs, cfg)
+	}
+	if len(items) == 0 {
 		return
 	}
 
-	var state domain.WatchRestState
-	isNewState := false
-	if err := e.db.Where("policy_id = ?", p.ID).First(&state).Error; err != nil {
-		isNewState = true
-		state = domain.WatchRestState{
-			PolicyID: p.ID,
-			DeviceID: device.ID,
-			State:    "idle",
-		}
-	}
-	prevState := state.State
+	// 1. 设备级日期+时段窗口聚合：任意 block 命中即断网；否则若存在 allow 规则，命中任意一条即放行
+	deviceWindowAllowed := EvaluateDeviceWindowAllowance(now, cfgs, overrides)
 
-	isActive := false
-	var trafficBps int64
-	if listErr == nil {
-		if cl, ok := onlineMap[strings.ToUpper(device.MAC)]; ok && cl.IsOnline {
-			trafficBps = cl.Upload + cl.Download
-			thresholdBytes := int64(cfg.ActiveThresholdKBps) * 1024
-			if thresholdBytes <= 0 || trafficBps >= thresholdBytes {
-				isActive = true
+	// 2. 逐条推进计时状态机
+	anyResting := false
+	for _, item := range items {
+		var state domain.WatchRestState
+		if err := e.db.Where("policy_id = ?", item.policy.ID).First(&state).Error; err != nil {
+			item.isNewState = true
+			state = domain.WatchRestState{
+				PolicyID: item.policy.ID,
+				DeviceID: device.ID,
+				State:    "idle",
 			}
 		}
+		item.prevState = state.State
+
+		isActive := false
+		var trafficBps int64
+		if listErr == nil {
+			if cl, ok := onlineMap[strings.ToUpper(device.MAC)]; ok && cl.IsOnline {
+				trafficBps = cl.Upload + cl.Download
+				thresholdBytes := int64(item.cfg.ActiveThresholdKBps) * 1024
+				if thresholdBytes <= 0 || trafficBps >= thresholdBytes {
+					isActive = true
+				}
+			}
+		}
+
+		// 若设备整体放行，但当前是 allow 规则且本规则自身并未命中今天窗口（由同设备另一条 allow 规则放行），
+		// 则本规则不累加计时，保持 idle 即可。
+		effectiveCfg := item.cfg
+		if deviceWindowAllowed && effectiveCfg.ActionMode == "allow" && !isMatchedRuleWindowWithOverrides(now, effectiveCfg, overrides) {
+			effectiveCfg.CycleEnabled = false
+		}
+
+		EvaluateWatchRestStepWithWindow(&state, effectiveCfg, now, deviceWindowAllowed, isActive, trafficBps)
+		if state.State == "resting" {
+			anyResting = true
+		}
+
+		if state.ID == 0 {
+			_ = e.db.Create(&state).Error
+		} else {
+			_ = e.db.Save(&state).Error
+		}
+		item.state = state
 	}
 
-	shouldBlock := EvaluateWatchRestStep(&state, cfg, now, isHoliday, isActive, trafficBps)
+	// 3. 设备级最终通断决议：只要不在允许窗口，或任意一条规则进入强制休息，则统一断网；否则统一放行
+	finalDeviceBlock := !deviceWindowAllowed || anyResting
 
-	if state.ID == 0 {
-		_ = e.db.Create(&state).Error
-	} else {
-		_ = e.db.Save(&state).Error
-	}
-
-	// 同步到爱快 4.0 MAC 控制规则（全天规则，通过 enabled=yes/no 精准控制通断）
-	e.enforceOnRouter(ctx, client, &device, p, shouldBlock)
-
-	// 发生关键状态切换（或首次进入阻断）时，记录规则执行动态及下次触发时间
-	if prevState != state.State || (isNewState && state.State == "blocked_window") {
-		e.recordExecutionEvent(&device, p, cfg, prevState, &state, now, overrides)
+	for _, item := range items {
+		e.enforceOnRouter(ctx, client, &device, item.policy, finalDeviceBlock)
+		if item.prevState != item.state.State || (item.isNewState && item.state.State == "blocked_window") {
+			e.recordExecutionEvent(&device, item.policy, item.cfg, item.prevState, &item.state, now, overrides)
+		}
 	}
 }
 

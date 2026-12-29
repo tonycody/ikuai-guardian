@@ -1,6 +1,6 @@
 # 爱快（iKuai）4.0 全量接口清单与家长控制映射手册
 
-> 本文档基于官方开源项目 `ikuaidev/ikuai-cli` 源码系统梳理而成，覆盖爱快 4.0 本地 RESTful API（`/api/v4.0`）全部 **13 大功能模块** 的接口路径、HTTP 方法、核心参数、响应特性及在 **ikuai-guardian（家长控制助手）** 中的应用规划，供研发阶段查阅。
+> 本文档基于官方开源项目 `ikuaidev/ikuai-cli` 源码系统梳理而成（已确认 `ikuai-cli` 仅包含爱快 4.0 `/api/v4.0` 接口，不含 3.x 接口），覆盖爱快 4.0 本地 RESTful API 全部 **13 大功能模块** 的接口路径、HTTP 方法、核心参数、响应特性及实机验证约束，供研发阶段查阅。
 
 ---
 
@@ -29,8 +29,8 @@
 - **成功状态**：HTTP 2xx 且 `code == 0` 或 `code == 20000`。
 - **数据字段优先级**：大多数接口返回 `data`；监控负载类接口（如 `/monitoring/cpu`）返回 `results`；创建接口（`POST`）常在顶层返回 `rowid`（可能为整数或字符串，需兼容解析）。
 - **常见错误码**：
-  - `2005`：字段包含非法字符（实机验证：`comment` 字段禁止包含 `[`、`]`、`=` 等特殊字符，仅建议使用字母/数字/下划线/短横线/中文）。
-  - `3001`：参数校验失败（响应体常带 `details: [{field, type, msg}]`）。
+  - `2005`：字段包含非法字符（**实机验证**：`comment` 字段不仅禁止 `[`、`]`、`=` 等特殊字符，**也禁止包含空格**，仅允许字母/数字/下划线/短横线/中文，本项目统一使用 `ig_managed_p<id>`）。
+  - `3001`：参数校验失败（响应体常带 `details: [{field, type, msg}]`；**实机验证**：MAC 规则的 `tagname` 有严格长度限制约 15~16 字符，超长会报 `参数错误: tagname`，本项目统一缩短为 `ig_<mac后6位>_<policyID>`）。
   - `3007`：Token 无效或已过期。
   - `1008`：会话已过期。
 
@@ -309,11 +309,14 @@
 
 ---
 
-## 四、后续接口实机验证清单
+## 四、爱快 4.0 实机联调验证结论
 
-在进入编码联调阶段前，建议针对实际部署的爱快 4.0 固件执行以下 5 项快速验证：
-1. 确认 `GET /api/v4.0/monitoring/clients-online` 返回的速率单位（Byte/s 还是 Kbps）及 `mac` 大小写格式。
-2. 确认 `POST /api/v4.0/security/mac-rules` 在 `acl_mac=0`（黑名单）模式下，带 `time.custom` 与 `time.object` 时的实际阻断生效延迟。
-3. 确认 `POST /api/v4.0/network/qos/mac` 中 `interface` 传 `"all"` 或 `"wan1"` 的固件行为以及 `upload`/`download` 单位（Kbps）。
-4. 确认 `PATCH /api/v4.0/security/mac-rules/{id}` 切换 `enabled: "no"` 后，正在进行的 TCP 长连接（如视频/游戏）是否立即恢复或断开。
-5. 确认 `GET /api/v4.0/log/url-visits` 在目标固件上是否需要提前在爱快后台开启日志记录开关。
+以下要点已在真实爱快 4.0 路由器上完成实机验证并固化至 `backend/internal/ikuai` SDK 中：
+1. **终端发现与实时速率**：`GET /api/v4.0/monitoring/clients-online` 与 `clients-offline` 可正常返回 `mac`、`ip_addr`、`hostname`、`upload`/`download`（Byte/s），本项目按大写 MAC 聚合匹配。
+2. **MAC 规则创建字段约束（重要）**：
+   - `POST /api/v4.0/security/mac-rules` 成功返回顶层 `rowid`（如 `rowid=1`）；
+   - `tagname` 长度必须控制在 **≤ 15 字符**（如 `ig_391021_3`），否则返回 `3001: 参数错误: tagname`；
+   - `comment` 不允许包含空格、`[`、`]`、`=` 等符号（如 `ig_managed_p3`），否则返回 `2005: Invalid characters`。
+3. **MAC 过滤模式检查**：`GET /api/v4.0/security/mac-mode` 返回 `acl_mac`（`0`=黑名单，`1`=白名单）；本系统在测试连通时自动检测并在白名单模式下向用户发出告警。
+4. **规则启停与逆向清理**：`PATCH /api/v4.0/security/mac-rules/{id}`（`{"enabled":"yes"|"no"}`）与 `DELETE /api/v4.0/security/mac-rules/{id}` 实机工作正常，配合 `ig_` 前缀可安全实现无残留逆向清理。
+5. **爱快后台快捷跳转**：MAC 访问控制页面路径为 `<router_base_url>/#/security/mac`，前端规则卡片已支持一键直达。

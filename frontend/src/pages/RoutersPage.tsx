@@ -16,7 +16,7 @@ export function RoutersPage({ user }: { user: UserInfo }) {
   const [routers, setRouters] = useState<RouterConfig[]>([])
   const [loading, setLoading] = useState(true)
   const [testingId, setTestingId] = useState<number | null>(null)
-  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+  const [msg, setMsg] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
 
   // Modal state for Add / Edit
   const [modalOpen, setModalOpen] = useState(false)
@@ -138,8 +138,29 @@ export function RoutersPage({ user }: { user: UserInfo }) {
     setMsg(null)
     setTestingId(r.id)
     try {
-      await apiRequest(`/routers/${r.id}/test`, { method: 'POST' })
-      setMsg({ type: 'ok', text: `「${r.name}」连接成功！爱快 4.0 API 响应正常。` })
+      const res = await apiRequest<{ status: string; mac_mode?: unknown }>(`/routers/${r.id}/test`, {
+        method: 'POST',
+      })
+      const isWhitelistMode = (raw: unknown): boolean => {
+        if (!raw || typeof raw !== 'object') return false
+        const obj = raw as Record<string, unknown>
+        if (obj.acl_mac === 1 || obj.acl_mac === '1') return true
+        if (obj.data && typeof obj.data === 'object') {
+          if (Array.isArray(obj.data)) {
+            return obj.data.some((item) => isWhitelistMode(item))
+          }
+          return isWhitelistMode(obj.data)
+        }
+        return false
+      }
+      if (isWhitelistMode(res?.mac_mode)) {
+        setMsg({
+          type: 'warn',
+          text: `「${r.name}」连接成功，但检测到爱快 MAC 访问控制当前为「白名单模式 (acl_mac=1)」。本系统依赖黑名单模式实施断网控制，请在爱快后台「安全设置 → MAC 访问控制」中切换为黑名单模式，否则断网规则将反向生效！`,
+        })
+      } else {
+        setMsg({ type: 'ok', text: `「${r.name}」连接成功！爱快 4.0 API 响应正常，MAC 黑名单模式校验通过。` })
+      }
       await loadRouters()
     } catch (err) {
       setMsg({ type: 'err', text: err instanceof Error ? err.message : '连接测试失败' })
@@ -174,7 +195,9 @@ export function RoutersPage({ user }: { user: UserInfo }) {
           className={`flex items-center gap-2 p-3.5 rounded-xl text-sm border ${
             msg.type === 'ok'
               ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-rose-50 text-rose-700 border-rose-200'
+              : msg.type === 'warn'
+                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                : 'bg-rose-50 text-rose-700 border-rose-200'
           }`}
         >
           {msg.type === 'ok' ? (

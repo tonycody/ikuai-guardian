@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tonycody/ikuai-guardian/backend/internal/config"
+	"github.com/tonycody/ikuai-guardian/backend/internal/crypto"
 	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
 	"github.com/tonycody/ikuai-guardian/backend/internal/ikuai"
 	"github.com/tonycody/ikuai-guardian/backend/internal/scheduler"
@@ -16,11 +18,12 @@ import (
 
 type PolicyHandler struct {
 	db     *gorm.DB
+	cfg    *config.Config
 	engine *scheduler.WatchRestEngine
 }
 
-func NewPolicyHandler(db *gorm.DB, engine *scheduler.WatchRestEngine) *PolicyHandler {
-	return &PolicyHandler{db: db, engine: engine}
+func NewPolicyHandler(db *gorm.DB, cfg *config.Config, engine *scheduler.WatchRestEngine) *PolicyHandler {
+	return &PolicyHandler{db: db, cfg: cfg, engine: engine}
 }
 
 func (h *PolicyHandler) ListByDevice(c *gin.Context) {
@@ -367,7 +370,8 @@ func (h *PolicyHandler) Toggle(c *gin.Context) {
 		} else {
 			var router domain.Router
 			if err := h.db.First(&router, policy.RouterID).Error; err == nil && router.BaseURL != "" && router.Token != "" {
-				client := ikuai.NewClient(router.BaseURL, router.Token)
+				plainToken, _ := crypto.Decrypt(h.cfg.SecretKey, router.Token)
+	client := ikuai.NewClient(router.BaseURL, plainToken)
 				if policy.PolicyType == "watch_rest" {
 					if h.engine != nil {
 						h.engine.ClearCache(policy.ID)
@@ -487,7 +491,8 @@ func (h *PolicyHandler) Delete(c *gin.Context) {
 	if policy.IkuaiRuleID != "" {
 		var router domain.Router
 		if err := h.db.First(&router, policy.RouterID).Error; err == nil && router.BaseURL != "" && router.Token != "" {
-			client := ikuai.NewClient(router.BaseURL, router.Token)
+			plainToken, _ := crypto.Decrypt(h.cfg.SecretKey, router.Token)
+	client := ikuai.NewClient(router.BaseURL, plainToken)
 			switch policy.PolicyType {
 			case "block", "watch_rest":
 				delErr = client.DeleteMacRule(c.Request.Context(), policy.IkuaiRuleID)
@@ -531,7 +536,8 @@ func (h *PolicyHandler) syncPolicyToRouter(ctx context.Context, device *domain.D
 		return
 	}
 
-	client := ikuai.NewClient(router.BaseURL, router.Token)
+	plainToken, _ := crypto.Decrypt(h.cfg.SecretKey, router.Token)
+	client := ikuai.NewClient(router.BaseURL, plainToken)
 	comment := fmt.Sprintf("ig_managed policy_%d", policy.ID)
 	timeItems := buildIkuaiTimeItems(policy.ScheduleType, policy.Weekdays, policy.StartTime, policy.EndTime)
 

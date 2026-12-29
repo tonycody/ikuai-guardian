@@ -35,15 +35,15 @@ func main() {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 
-	watchRestEngine := scheduler.NewWatchRestEngine(db, 15*time.Second)
+	watchRestEngine := scheduler.NewWatchRestEngine(db, cfg.SecretKey, 15*time.Second)
 	holidaySyncer := scheduler.NewHolidaySyncer(db, watchRestEngine)
 
 	healthH := handler.NewHealthHandler(cfg)
 	setupH := handler.NewSetupHandler(db, cfg)
 	authH := handler.NewAuthHandler(db, cfg)
-	routerH := handler.NewRouterHandler(db, watchRestEngine)
-	deviceH := handler.NewDeviceHandler(db, watchRestEngine)
-	policyH := handler.NewPolicyHandler(db, watchRestEngine)
+	routerH := handler.NewRouterHandler(db, cfg, watchRestEngine)
+	deviceH := handler.NewDeviceHandler(db, cfg, watchRestEngine)
+	policyH := handler.NewPolicyHandler(db, cfg, watchRestEngine)
 	holidayH := handler.NewHolidayHandler(db, holidaySyncer, watchRestEngine)
 	activityH := handler.NewActivityHandler(db)
 
