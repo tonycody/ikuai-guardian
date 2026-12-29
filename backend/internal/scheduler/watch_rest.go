@@ -707,6 +707,14 @@ func (e *WatchRestEngine) recordExecutionEvent(
 		return
 	}
 
+	logStatus := p.SyncStatus
+	if action == "rule.watch_reset" {
+		// 关机超时清零为纯本地计时重置，不涉及爱快规则下发
+		logStatus = "success"
+	} else if logStatus == "failed" && p.SyncError != "" {
+		detail = fmt.Sprintf("%s（爱快同步异常：%s）", detail, p.SyncError)
+	}
+
 	rid := device.RouterID
 	did := device.ID
 	_ = e.db.Create(&domain.AuditLog{
@@ -721,7 +729,7 @@ func (e *WatchRestEngine) recordExecutionEvent(
 		Detail:          detail,
 		NextTriggerAt:   nextAt,
 		NextTriggerDesc: nextDesc,
-		Status:          p.SyncStatus,
+		Status:          logStatus,
 	}).Error
 }
 
