@@ -187,6 +187,7 @@ export interface ManagedDevice {
   id: number
   router_id: number
   router_name?: string
+  router_base_url?: string
   mac: string
   alias: string
   hostname: string

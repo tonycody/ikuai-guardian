@@ -241,6 +241,107 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 	OK(c, policy)
 }
 
+// Update 修改已配置的设备规则，并在保存后立即重评估并同步到爱快 4.0 路由器。
+func (h *PolicyHandler) Update(c *gin.Context) {
+	var policy domain.ControlPolicy
+	if err := h.db.Where("id = ? AND device_id = ?", c.Param("policyId"), c.Param("id")).First(&policy).Error; err != nil {
+		Err(c, http.StatusNotFound, "规则不存在")
+		return
+	}
+	var device domain.Device
+	if err := h.db.First(&device, policy.DeviceID).Error; err != nil {
+		Err(c, http.StatusNotFound, "控制设备不存在")
+		return
+	}
+
+	var req createPolicyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Err(c, http.StatusBadRequest, "规则参数不合法")
+		return
+	}
+
+	if req.WatchRestConfig != nil {
+		cfg := *req.WatchRestConfig
+		if cfg.ActionMode == "" {
+			cfg.ActionMode = "allow"
+		}
+		if cfg.ActionMode != "allow" && cfg.ActionMode != "block" {
+			Err(c, http.StatusBadRequest, "控制模式仅支持 allow 或 block")
+			return
+		}
+		if cfg.CycleEnabled {
+			if cfg.WatchLimitMin <= 0 {
+				Err(c, http.StatusBadRequest, "开启计时循环时，单次可用时长需大于 0 分钟")
+				return
+			}
+			if cfg.RestDurationMin <= 0 {
+				cfg.RestDurationMin = 15
+			}
+		} else {
+			cfg.WatchLimitMin = 0
+		}
+		if !cfg.ApplyWorkday && !cfg.ApplyHoliday && !cfg.ApplyCustomRange {
+			Err(c, http.StatusBadRequest, "请至少勾选「工作日」、「节假日」或「自定义日期区间」中的一项")
+			return
+		}
+		if cfg.ApplyCustomRange {
+			if strings.TrimSpace(cfg.DateStart) == "" || strings.TrimSpace(cfg.DateEnd) == "" {
+				Err(c, http.StatusBadRequest, "勾选自定义日期区间后需填写开始日期和结束日期")
+				return
+			}
+			if cfg.DateStart > cfg.DateEnd {
+				Err(c, http.StatusBadRequest, "开始日期不能晚于结束日期")
+				return
+			}
+		}
+		if !cfg.AllDay {
+			if strings.TrimSpace(cfg.StartTime) == "" {
+				cfg.StartTime = "07:00"
+			}
+			if strings.TrimSpace(cfg.EndTime) == "" {
+				cfg.EndTime = "21:00"
+			}
+		}
+		b, _ := json.Marshal(cfg)
+		policy.PolicyType = "watch_rest"
+		policy.ExtraConfig = string(b)
+
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			modePrefix := "允许上网"
+			if cfg.ActionMode == "block" {
+				modePrefix = "禁止上网"
+			}
+			if cfg.CycleEnabled && cfg.WatchLimitMin > 0 {
+				name = fmt.Sprintf("%s（用%d分休%d分）", modePrefix, cfg.WatchLimitMin, cfg.RestDurationMin)
+			} else {
+				name = modePrefix + "规则"
+			}
+		}
+		policy.Name = name
+	} else if name := strings.TrimSpace(req.Name); name != "" {
+		policy.Name = name
+	}
+
+	if err := h.db.Save(&policy).Error; err != nil {
+		Err(c, http.StatusInternalServerError, "更新规则失败")
+		return
+	}
+
+	if h.engine != nil {
+		h.engine.ClearCache(policy.ID)
+		if device.Enabled && policy.Enabled {
+			h.engine.Tick(c.Request.Context())
+		}
+	}
+
+	_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error
+	rid, did := device.RouterID, device.ID
+	recordOperation(h.db, c, &rid, &did, device.Alias, "policy.update", "policy", fmt.Sprintf("%d", policy.ID),
+		fmt.Sprintf("修改设备「%s」的规则「%s」", device.Alias, policy.Name))
+	OK(c, policy)
+}
+
 func (h *PolicyHandler) Toggle(c *gin.Context) {
 	var policy domain.ControlPolicy
 	if err := h.db.Where("id = ? AND device_id = ?", c.Param("policyId"), c.Param("id")).First(&policy).Error; err != nil {

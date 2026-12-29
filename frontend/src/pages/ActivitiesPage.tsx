@@ -18,6 +18,7 @@ const ACTION_LABELS: Record<string, { label: string; cls: string }> = {
   'device.disable': { label: '停用设备', cls: 'bg-amber-100 text-amber-800' },
   'device.delete': { label: '移除设备', cls: 'bg-rose-50 text-rose-700' },
   'policy.create': { label: '新建规则', cls: 'bg-teal-100 text-teal-800' },
+  'policy.update': { label: '修改规则', cls: 'bg-indigo-50 text-indigo-700' },
   'policy.enable': { label: '启用规则', cls: 'bg-emerald-50 text-emerald-700' },
   'policy.disable': { label: '暂停规则', cls: 'bg-amber-50 text-amber-800' },
   'policy.reset': { label: '重置计时', cls: 'bg-sky-100 text-sky-700' },

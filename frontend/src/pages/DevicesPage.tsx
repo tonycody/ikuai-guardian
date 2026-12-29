@@ -19,6 +19,8 @@ import {
   Gauge,
   Timer,
   RotateCcw,
+  Pencil,
+  ExternalLink,
   X,
   Power,
 } from 'lucide-react'
@@ -171,8 +173,9 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [isOnline, setIsOnline] = useState(false)
   const [creatingDevice, setCreatingDevice] = useState(false)
 
-  // Policy Management Modal for a specific Device (统一四段式规则配置)
+  // Policy Management Modal for a specific Device (统一四段式规则配置，支持新建与编辑)
   const [activeDevice, setActiveDevice] = useState<ManagedDevice | null>(null)
+  const [editingPolicy, setEditingPolicy] = useState<ControlPolicy | null>(null)
   const [policyName, setPolicyName] = useState('')
   const [actionMode, setActionMode] = useState<'allow' | 'block'>('allow')
   const [wrApplyWorkday, setWrApplyWorkday] = useState(false)
@@ -363,47 +366,105 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     }
   }
 
-  const handleCreatePolicy = async (e: FormEvent) => {
+  const resetPolicyForm = () => {
+    setEditingPolicy(null)
+    setPolicyName('')
+    setActionMode('allow')
+    setWrApplyWorkday(false)
+    setWrApplyHoliday(true)
+    setWrApplyCustomRange(false)
+    setWrDateStart('2026-07-01')
+    setWrDateEnd('2026-08-31')
+    setWrAllDay(false)
+    setWrStartTime('07:00')
+    setWrEndTime('21:00')
+    setCycleEnabled(false)
+    setWatchLimitMin(40)
+    setRestDurationMin(15)
+    setActiveThresholdKBps(50)
+  }
+
+  const startEditPolicy = (p: ControlPolicy) => {
+    setEditingPolicy(p)
+    setPolicyName(p.name)
+    const cfg = parseWatchRestConfig(p.extra_config)
+    if (cfg) {
+      setActionMode(cfg.action_mode === 'block' ? 'block' : 'allow')
+      const hasFlags = cfg.apply_workday || cfg.apply_holiday || cfg.apply_custom_range
+      if (hasFlags) {
+        setWrApplyWorkday(!!cfg.apply_workday)
+        setWrApplyHoliday(!!cfg.apply_holiday)
+        setWrApplyCustomRange(!!cfg.apply_custom_range)
+      } else {
+        setWrApplyWorkday(cfg.date_scope === 'workday' || cfg.date_scope === 'all')
+        setWrApplyHoliday(cfg.date_scope !== 'workday')
+        setWrApplyCustomRange(cfg.date_scope === 'custom_range')
+      }
+      setWrDateStart(cfg.date_start || '2026-07-01')
+      setWrDateEnd(cfg.date_end || '2026-08-31')
+      setWrAllDay(!!cfg.all_day)
+      setWrStartTime(cfg.start_time || cfg.holiday_start || '07:00')
+      setWrEndTime(cfg.end_time || cfg.holiday_end || '21:00')
+      const cycleOn = cfg.cycle_enabled ?? cfg.watch_limit_min > 0
+      setCycleEnabled(cycleOn)
+      setWatchLimitMin(cfg.watch_limit_min > 0 ? cfg.watch_limit_min : 40)
+      setRestDurationMin(cfg.rest_duration_min > 0 ? cfg.rest_duration_min : 15)
+      setActiveThresholdKBps(cfg.active_threshold_kbps ?? 50)
+    }
+  }
+
+  const handleSavePolicy = async (e: FormEvent) => {
     e.preventDefault()
     if (!activeDevice) return
     setMsg(null)
     setSavingPolicy(true)
+    const payload = {
+      name: policyName,
+      policy_type: 'watch_rest',
+      enabled: true,
+      watch_rest_config: {
+        action_mode: actionMode,
+        apply_workday: wrApplyWorkday,
+        apply_holiday: wrApplyHoliday,
+        apply_custom_range: wrApplyCustomRange,
+        date_start: wrApplyCustomRange ? wrDateStart : '',
+        date_end: wrApplyCustomRange ? wrDateEnd : '',
+        all_day: wrAllDay,
+        start_time: wrStartTime,
+        end_time: wrEndTime,
+        cycle_enabled: cycleEnabled,
+        watch_limit_min: cycleEnabled ? Number(watchLimitMin) : 0,
+        rest_duration_min: cycleEnabled ? Number(restDurationMin) : 15,
+        active_threshold_kbps: cycleEnabled ? Number(activeThresholdKBps) : 0,
+      },
+    }
     try {
-      const created = await apiRequest<ControlPolicy>(`/devices/${activeDevice.id}/policies`, {
-        method: 'POST',
-        body: JSON.stringify({
-          name: policyName,
-          policy_type: 'watch_rest',
-          enabled: true,
-          watch_rest_config: {
-            action_mode: actionMode,
-            apply_workday: wrApplyWorkday,
-            apply_holiday: wrApplyHoliday,
-            apply_custom_range: wrApplyCustomRange,
-            date_start: wrApplyCustomRange ? wrDateStart : '',
-            date_end: wrApplyCustomRange ? wrDateEnd : '',
-            all_day: wrAllDay,
-            start_time: wrStartTime,
-            end_time: wrEndTime,
-            cycle_enabled: cycleEnabled,
-            watch_limit_min: cycleEnabled ? Number(watchLimitMin) : 0,
-            rest_duration_min: cycleEnabled ? Number(restDurationMin) : 15,
-            active_threshold_kbps: cycleEnabled ? Number(activeThresholdKBps) : 0,
-          },
-        }),
-      })
-      setPolicyName('')
-      if (created.sync_status === 'synced') {
-        setMsg({ type: 'ok', text: `规则「${created.name}」已保存并同步至爱快路由器` })
+      const saved = editingPolicy
+        ? await apiRequest<ControlPolicy>(
+            `/devices/${activeDevice.id}/policies/${editingPolicy.id}`,
+            { method: 'PUT', body: JSON.stringify(payload) },
+          )
+        : await apiRequest<ControlPolicy>(`/devices/${activeDevice.id}/policies`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          })
+      resetPolicyForm()
+      if (saved.sync_status === 'synced') {
+        setMsg({
+          type: 'ok',
+          text: editingPolicy
+            ? `规则「${saved.name}」已更新并重新同步至爱快路由器`
+            : `规则「${saved.name}」已保存并同步至爱快路由器`,
+        })
       } else {
         setMsg({
           type: 'err',
-          text: `规则已保存到本地，但下发爱快失败：${created.sync_error || '请检查路由连通性后重试同步'}`,
+          text: `规则已保存到本地，但下发爱快失败：${saved.sync_error || '请检查路由连通性后重试同步'}`,
         })
       }
       await loadAll()
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : '创建规则失败' })
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : '保存规则失败' })
     } finally {
       setSavingPolicy(false)
     }
@@ -695,7 +756,10 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       动态
                     </Link>
                     <button
-                      onClick={() => setActiveDevice(d)}
+                      onClick={() => {
+                        resetPolicyForm()
+                        setActiveDevice(d)
+                      }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"
                     >
                       <Sliders className="w-3.5 h-3.5" />
@@ -1020,6 +1084,18 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                           >
                             {p.sync_status === 'synced' ? '已同步爱快' : '待同步/失败'}
                           </span>
+                          {p.ikuai_tagname && activeDevice.router_base_url && (
+                            <a
+                              href={`${activeDevice.router_base_url}/#/security/mac`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={`点击跳转到爱快管理后台查看规则 ${p.ikuai_tagname}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
+                            >
+                              {p.ikuai_tagname}
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
                         </div>
                         <p className="text-xs text-slate-500">
                           {formatSchedule(p)}
@@ -1054,6 +1130,13 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                             <Power className="w-3 h-3" />
                             {p.enabled ? '已启用' : '已暂停'}
                           </button>
+                          <button
+                            onClick={() => startEditPolicy(p)}
+                            title="修改此规则"
+                            className="p-1.5 rounded-lg bg-slate-200 text-slate-700 hover:bg-slate-300 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
                           {p.policy_type === 'watch_rest' && (
                             <button
                               onClick={() => handleResetWatchRest(p)}
@@ -1087,13 +1170,26 @@ export function DevicesPage({ user }: { user: UserInfo }) {
               )}
             </div>
 
-            {/* Add New Policy Form */}
+            {/* Add / Edit Policy Form */}
             {canManage && (
               <form
-                onSubmit={handleCreatePolicy}
+                onSubmit={handleSavePolicy}
                 className="border-t border-slate-200 pt-4 space-y-4"
               >
-                <h3 className="text-sm font-semibold text-slate-800">新增管控规则</h3>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-slate-800">
+                    {editingPolicy ? `修改规则：${editingPolicy.name}` : '新增管控规则'}
+                  </h3>
+                  {editingPolicy && (
+                    <button
+                      type="button"
+                      onClick={resetPolicyForm}
+                      className="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                    >
+                      取消修改，切换为新增
+                    </button>
+                  )}
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -1336,12 +1432,25 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                 </div>
 
                 <div className="flex justify-end gap-2">
+                  {editingPolicy && (
+                    <button
+                      type="button"
+                      onClick={resetPolicyForm}
+                      className="px-4 py-2 text-slate-600 hover:bg-slate-100 text-xs font-medium rounded-lg cursor-pointer"
+                    >
+                      取消
+                    </button>
+                  )}
                   <button
                     type="submit"
                     disabled={savingPolicy}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-medium rounded-lg cursor-pointer"
                   >
-                    {savingPolicy ? '正在保存并下发...' : '保存并同步到爱快'}
+                    {savingPolicy
+                      ? '正在保存并同步...'
+                      : editingPolicy
+                        ? '保存修改并同步到爱快'
+                        : '保存并同步到爱快'}
                   </button>
                 </div>
               </form>

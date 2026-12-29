@@ -76,6 +76,7 @@ func main() {
 				operator.DELETE("/devices/:id", deviceH.Delete)
 
 				operator.POST("/devices/:id/policies", policyH.CreateForDevice)
+				operator.PUT("/devices/:id/policies/:policyId", policyH.Update)
 				operator.PATCH("/devices/:id/policies/:policyId/toggle", policyH.Toggle)
 				operator.POST("/devices/:id/policies/:policyId/sync", policyH.Sync)
 				operator.POST("/devices/:id/policies/:policyId/reset-state", policyH.ResetWatchRestState)

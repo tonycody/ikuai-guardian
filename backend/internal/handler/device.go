@@ -88,15 +88,18 @@ func (h *DeviceHandler) List(c *gin.Context) {
 		return
 	}
 
-	// 补充路由名称
+	// 补充路由名称与管理后台地址
 	var routers []domain.Router
 	h.db.Find(&routers)
-	routerMap := make(map[uint]string, len(routers))
+	routerNameMap := make(map[uint]string, len(routers))
+	routerURLMap := make(map[uint]string, len(routers))
 	for _, r := range routers {
-		routerMap[r.ID] = r.Name
+		routerNameMap[r.ID] = r.Name
+		routerURLMap[r.ID] = r.BaseURL
 	}
 	for i := range devices {
-		devices[i].RouterName = routerMap[devices[i].RouterID]
+		devices[i].RouterName = routerNameMap[devices[i].RouterID]
+		devices[i].RouterBaseURL = routerURLMap[devices[i].RouterID]
 	}
 
 	OK(c, devices)

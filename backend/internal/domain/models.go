@@ -33,10 +33,11 @@ type Router struct {
 
 // Device 代表纳管到某台爱快路由器下的受控设备（路由 + MAC 唯一维度）。
 type Device struct {
-	ID          uint            `gorm:"primaryKey" json:"id"`
-	RouterID    uint            `gorm:"uniqueIndex:idx_router_mac;not null" json:"router_id"`
-	RouterName  string          `gorm:"-" json:"router_name,omitempty"`
-	MAC         string          `gorm:"size:32;uniqueIndex:idx_router_mac;not null" json:"mac"`
+	ID            uint            `gorm:"primaryKey" json:"id"`
+	RouterID      uint            `gorm:"uniqueIndex:idx_router_mac;not null" json:"router_id"`
+	RouterName    string          `gorm:"-" json:"router_name,omitempty"`
+	RouterBaseURL string          `gorm:"-" json:"router_base_url,omitempty"`
+	MAC           string          `gorm:"size:32;uniqueIndex:idx_router_mac;not null" json:"mac"`
 	Alias       string          `gorm:"size:128" json:"alias"`
 	Hostname    string          `gorm:"size:128" json:"hostname"`
 	LastIP      string          `gorm:"size:64" json:"last_ip"`
