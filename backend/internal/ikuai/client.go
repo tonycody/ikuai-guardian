@@ -311,10 +311,12 @@ func (c *Client) DeleteQoSMacRule(ctx context.Context, ruleID string) error {
 	return err
 }
 
-// RuleRef 表示爱快路由器上一条托管规则的最小索引（用于按 ig_ 前缀逆向扫尾清理）。
+// RuleRef 表示爱快路由器上一条托管规则的实时索引（用于对账校验与按 ig_ 前缀逆向清理）。
 type RuleRef struct {
 	ID      string
 	TagName string
+	MAC     string
+	Enabled bool
 }
 
 // ListMacRules 查询爱快 MAC 访问控制规则列表。
@@ -357,7 +359,13 @@ func (c *Client) listRuleRefs(ctx context.Context, path string, limit int) ([]Ru
 		id := toString(r["id"])
 		tag := toString(r["tagname"])
 		if id != "" {
-			refs = append(refs, RuleRef{ID: id, TagName: tag})
+			enStr := strings.ToLower(toString(r["enabled"]))
+			refs = append(refs, RuleRef{
+				ID:      id,
+				TagName: tag,
+				MAC:     strings.ToUpper(toString(r["mac"])),
+				Enabled: enStr == "yes" || enStr == "true" || enStr == "1",
+			})
 		}
 	}
 	return refs, nil

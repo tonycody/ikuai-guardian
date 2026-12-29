@@ -433,21 +433,29 @@ func (h *DeviceHandler) SetManualMode(c *gin.Context) {
 		device.ManualMode = "allow"
 
 	case "block":
-		// 强制禁止上网：优先复用该设备已有的爱快 MAC 规则（直接启用），避免爱快 4.0 同 MAC 规则冲突或覆盖；
-		// 仅当该设备没有任何已同步的 MAC 规则时，才创建专属手动规则 ig_<mac>_m。
+		// 强制禁止上网：先校验爱快侧真实存在的 MAC 规则，若已有该设备对应的策略规则则直接启用，避免重复创建同 MAC 规则
+		remoteRules, _ := client.ListMacRules(c.Request.Context(), 500)
+		remoteIDSet := make(map[string]struct{}, len(remoteRules))
+		for _, rr := range remoteRules {
+			remoteIDSet[rr.ID] = struct{}{}
+		}
 		blockedViaPolicy := false
 		for i := range device.Policies {
 			p := &device.Policies[i]
 			if (p.PolicyType == "watch_rest" || p.PolicyType == "block") && p.IkuaiRuleID != "" {
-				if toggleErr := client.ToggleMacRule(c.Request.Context(), p.IkuaiRuleID, true); toggleErr == nil {
-					blockedViaPolicy = true
-					break
+				if _, exists := remoteIDSet[p.IkuaiRuleID]; exists {
+					if toggleErr := client.ToggleMacRule(c.Request.Context(), p.IkuaiRuleID, true); toggleErr == nil {
+						blockedViaPolicy = true
+						break
+					}
 				}
 			}
 		}
 		if !blockedViaPolicy {
 			if device.ManualIkuaiRuleID != "" {
-				if toggleErr := client.ToggleMacRule(c.Request.Context(), device.ManualIkuaiRuleID, true); toggleErr != nil {
+				if _, exists := remoteIDSet[device.ManualIkuaiRuleID]; !exists {
+					device.ManualIkuaiRuleID = ""
+				} else if toggleErr := client.ToggleMacRule(c.Request.Context(), device.ManualIkuaiRuleID, true); toggleErr != nil {
 					device.ManualIkuaiRuleID = ""
 				}
 			}

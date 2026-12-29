@@ -411,6 +411,19 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 			}
 		}
 
+		// 拉取爱快路由器上真实的 MAC 规则列表，用于真值对账（避免爱快对不存在的 rowid 静默返回 code=0）
+		remoteRules, rulesErr := client.ListMacRules(ctx, 500)
+		remoteByID := make(map[string]ikuai.RuleRef, len(remoteRules))
+		remoteByTag := make(map[string]ikuai.RuleRef, len(remoteRules))
+		if rulesErr == nil {
+			for _, rr := range remoteRules {
+				remoteByID[rr.ID] = rr
+				if rr.TagName != "" {
+					remoteByTag[rr.TagName] = rr
+				}
+			}
+		}
+
 		// 按设备聚合规则，确保同一台设备上的多条规则（如工作日允许 + 节假日允许）协同生效而不互相打架
 		byDevice := make(map[uint][]*domain.ControlPolicy)
 		for i := range rPolicies {
@@ -419,7 +432,7 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 		}
 
 		for deviceID, dPolicies := range byDevice {
-			e.evaluateDevice(ctx, client, deviceID, dPolicies, onlineMap, listErr, now, overrides)
+			e.evaluateDevice(ctx, client, deviceID, dPolicies, onlineMap, listErr, remoteByID, remoteByTag, rulesErr, now, overrides)
 		}
 	}
 }
@@ -439,6 +452,9 @@ func (e *WatchRestEngine) evaluateDevice(
 	dPolicies []*domain.ControlPolicy,
 	onlineMap map[string]ikuai.DiscoveredClient,
 	listErr error,
+	remoteByID map[string]ikuai.RuleRef,
+	remoteByTag map[string]ikuai.RuleRef,
+	rulesErr error,
 	now time.Time,
 	overrides map[string]string,
 ) {
@@ -519,7 +535,7 @@ func (e *WatchRestEngine) evaluateDevice(
 	finalDeviceBlock := !deviceWindowAllowed || anyResting
 
 	for _, item := range items {
-		e.enforceOnRouter(ctx, client, &device, item.policy, finalDeviceBlock)
+		e.enforceOnRouter(ctx, client, &device, item.policy, finalDeviceBlock, remoteByID, remoteByTag, rulesErr)
 		if item.prevState != item.state.State || (item.isNewState && item.state.State == "blocked_window") {
 			e.recordExecutionEvent(&device, item.policy, item.cfg, item.prevState, &item.state, now, overrides)
 		}
@@ -687,21 +703,45 @@ func (e *WatchRestEngine) enforceOnRouter(
 	device *domain.Device,
 	p *domain.ControlPolicy,
 	shouldBlock bool,
+	remoteByID map[string]ikuai.RuleRef,
+	remoteByTag map[string]ikuai.RuleRef,
+	rulesErr error,
 ) {
-	prev, known := e.lastEnf[p.ID]
-	if known && prev == shouldBlock && p.IkuaiRuleID != "" && p.SyncStatus == "synced" {
+	if rulesErr != nil {
+		if p.SyncStatus != "failed" {
+			p.SyncStatus = "failed"
+			p.SyncError = "无法连接爱快校验规则: " + rulesErr.Error()
+			_ = e.db.Save(p).Error
+		}
 		return
 	}
 
-	if p.IkuaiRuleID == "" {
-		// 兼容旧版超长 tagname，统一缩短为 ig_<mac后6位>_<id> 以满足爱快 4.0 tagname 长度限制
-		if len(p.IkuaiTagName) > 15 || p.IkuaiTagName == "" {
-			macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
-			if len(macCompact) > 6 {
-				macCompact = macCompact[len(macCompact)-6:]
-			}
-			p.IkuaiTagName = fmt.Sprintf("ig_%s_%d", macCompact, p.ID)
+	// 兼容旧版超长 tagname，统一缩短为 ig_<mac后6位>_<id> 以满足爱快 4.0 tagname 长度限制
+	if len(p.IkuaiTagName) > 15 || p.IkuaiTagName == "" {
+		macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
+		if len(macCompact) > 6 {
+			macCompact = macCompact[len(macCompact)-6:]
 		}
+		p.IkuaiTagName = fmt.Sprintf("ig_%s_%d", macCompact, p.ID)
+	}
+
+	// 基于爱快真实规则列表进行存在性与状态对账：
+	// 1. 先按 IkuaiRuleID 查找，找不到再按 IkuaiTagName 查找重新绑定
+	var existing *ikuai.RuleRef
+	if p.IkuaiRuleID != "" {
+		if rr, ok := remoteByID[p.IkuaiRuleID]; ok {
+			existing = &rr
+		}
+	}
+	if existing == nil && p.IkuaiTagName != "" {
+		if rr, ok := remoteByTag[p.IkuaiTagName]; ok {
+			existing = &rr
+			p.IkuaiRuleID = rr.ID
+		}
+	}
+
+	// 2. 若爱快路由器上实际不存在该规则（新建或被外部删除），立即创建并回写新 rowid
+	if existing == nil {
 		comment := fmt.Sprintf("ig_managed_p%d", p.ID)
 		allDay := []ikuai.TimeItem{{
 			Type:      "weekly",
@@ -712,6 +752,7 @@ func (e *WatchRestEngine) enforceOnRouter(
 		}}
 		rowID, err := client.CreateMacRule(ctx, p.IkuaiTagName, device.MAC, comment, shouldBlock, allDay)
 		if err != nil {
+			p.IkuaiRuleID = ""
 			p.SyncStatus = "failed"
 			p.SyncError = err.Error()
 			_ = e.db.Save(p).Error
@@ -725,37 +766,26 @@ func (e *WatchRestEngine) enforceOnRouter(
 		return
 	}
 
-	if err := client.ToggleMacRule(ctx, p.IkuaiRuleID, shouldBlock); err != nil {
-		// 若爱快侧规则缺失导致 PATCH 失败，自动重建该托管规则以自愈
-		if len(p.IkuaiTagName) > 15 || p.IkuaiTagName == "" {
-			macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
-			if len(macCompact) > 6 {
-				macCompact = macCompact[len(macCompact)-6:]
-			}
-			p.IkuaiTagName = fmt.Sprintf("ig_%s_%d", macCompact, p.ID)
-		}
-		comment := fmt.Sprintf("ig_managed_p%d", p.ID)
-		allDay := []ikuai.TimeItem{{
-			Type:      "weekly",
-			Weekdays:  "1234567",
-			StartTime: "00:00",
-			EndTime:   "23:59",
-			Comment:   "ig_watch_rest",
-		}}
-		if rowID, createErr := client.CreateMacRule(ctx, p.IkuaiTagName, device.MAC, comment, shouldBlock, allDay); createErr == nil && rowID != "" {
-			p.IkuaiRuleID = rowID
+	// 3. 爱快侧确实存在该规则：若真实 enabled 状态与期望一致，直接标记 synced 跳过冗余 PATCH
+	if existing.Enabled == shouldBlock {
+		if p.SyncStatus != "synced" || p.SyncError != "" {
 			p.SyncStatus = "synced"
 			p.SyncError = ""
 			_ = e.db.Save(p).Error
-			e.lastEnf[p.ID] = shouldBlock
-			return
 		}
+		e.lastEnf[p.ID] = shouldBlock
+		return
+	}
+
+	// 4. 状态不一致，执行 PATCH 同步
+	if err := client.ToggleMacRule(ctx, existing.ID, shouldBlock); err != nil {
 		p.SyncStatus = "failed"
 		p.SyncError = err.Error()
 		_ = e.db.Save(p).Error
 		return
 	}
 
+	p.IkuaiRuleID = existing.ID
 	p.SyncStatus = "synced"
 	p.SyncError = ""
 	_ = e.db.Save(p).Error
