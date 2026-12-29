@@ -76,10 +76,14 @@ export interface DiscoveredClient {
 }
 
 export interface WatchRestConfig {
+  workday_mode?: 'block' | 'all_day' | 'window'
+  workday_start?: string
+  workday_end?: string
+  holiday_mode?: 'block' | 'all_day' | 'window'
+  holiday_start?: string
+  holiday_end?: string
   block_workdays: boolean
   holiday_all_day: boolean
-  holiday_start: string
-  holiday_end: string
   watch_limit_min: number
   rest_duration_min: number
   active_threshold_kbps: number
@@ -148,6 +152,7 @@ export interface ActivityLog {
   category: 'operation' | 'execution'
   user_id: number
   username: string
+  client_ip?: string
   router_id?: number
   device_id?: number
   device_name?: string

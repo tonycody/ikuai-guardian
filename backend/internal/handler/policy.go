@@ -86,7 +86,31 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 		if cfg.WatchLimitMin > 0 && cfg.RestDurationMin <= 0 {
 			cfg.RestDurationMin = 15
 		}
-		if !cfg.HolidayAllDay {
+		if cfg.WorkdayMode == "" {
+			if cfg.BlockWorkdays {
+				cfg.WorkdayMode = "block"
+			} else {
+				cfg.WorkdayMode = "all_day"
+			}
+		}
+		if cfg.WorkdayMode == "window" {
+			if strings.TrimSpace(cfg.WorkdayStart) == "" {
+				cfg.WorkdayStart = "18:00"
+			}
+			if strings.TrimSpace(cfg.WorkdayEnd) == "" {
+				cfg.WorkdayEnd = "20:00"
+			}
+		}
+		cfg.BlockWorkdays = cfg.WorkdayMode == "block"
+
+		if cfg.HolidayMode == "" {
+			if cfg.HolidayAllDay {
+				cfg.HolidayMode = "all_day"
+			} else {
+				cfg.HolidayMode = "window"
+			}
+		}
+		if cfg.HolidayMode == "window" {
 			if strings.TrimSpace(cfg.HolidayStart) == "" {
 				cfg.HolidayStart = "07:00"
 			}
@@ -94,6 +118,7 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 				cfg.HolidayEnd = "21:00"
 			}
 		}
+		cfg.HolidayAllDay = cfg.HolidayMode == "all_day"
 		b, _ := json.Marshal(cfg)
 		extraConfig = string(b)
 	}

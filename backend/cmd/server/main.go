@@ -96,6 +96,7 @@ func main() {
 				admin.DELETE("/routers/:id", routerH.Delete)
 				admin.POST("/routers/:id/default", routerH.SetDefault)
 				admin.POST("/routers/:id/test", routerH.TestConnection)
+				admin.DELETE("/activities", activityH.Prune)
 			}
 		}
 	}

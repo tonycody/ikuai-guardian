@@ -70,8 +70,16 @@ function formatWatchRestSummary(p: ControlPolicy) {
   const cfg = parseWatchRestConfig(p.extra_config)
   if (!cfg) return '观影休息规则'
   const parts: string[] = []
-  parts.push(cfg.block_workdays ? '工作日禁用' : '工作日可用')
-  parts.push(cfg.holiday_all_day ? '节假日全天可用' : `节假日 ${cfg.holiday_start}~${cfg.holiday_end}`)
+  const wMode = cfg.workday_mode || (cfg.block_workdays ? 'block' : 'all_day')
+  if (wMode === 'block') parts.push('工作日禁用')
+  else if (wMode === 'all_day') parts.push('工作日全天可用')
+  else parts.push(`工作日 ${cfg.workday_start || '18:00'}~${cfg.workday_end || '20:00'}`)
+
+  const hMode = cfg.holiday_mode || (cfg.holiday_all_day ? 'all_day' : 'window')
+  if (hMode === 'block') parts.push('节假日禁用')
+  else if (hMode === 'all_day') parts.push('节假日全天可用')
+  else parts.push(`节假日 ${cfg.holiday_start || '07:00'}~${cfg.holiday_end || '21:00'}`)
+
   if (cfg.watch_limit_min > 0) {
     parts.push(`看 ${cfg.watch_limit_min} 分钟休 ${cfg.rest_duration_min} 分钟`)
   }
@@ -157,8 +165,10 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [startTime, setStartTime] = useState('22:00')
   const [endTime, setEndTime] = useState('07:00')
   // Watch-Rest (TV Mode) fields
-  const [blockWorkdays, setBlockWorkdays] = useState(true)
-  const [holidayAllDay, setHolidayAllDay] = useState(false)
+  const [workdayMode, setWorkdayMode] = useState<'block' | 'all_day' | 'window'>('block')
+  const [workdayStart, setWorkdayStart] = useState('18:00')
+  const [workdayEnd, setWorkdayEnd] = useState('20:00')
+  const [holidayMode, setHolidayMode] = useState<'block' | 'all_day' | 'window'>('window')
   const [holidayStart, setHolidayStart] = useState('07:00')
   const [holidayEnd, setHolidayEnd] = useState('21:00')
   const [watchLimitMin, setWatchLimitMin] = useState(40)
@@ -367,10 +377,14 @@ export function DevicesPage({ user }: { user: UserInfo }) {
           watch_rest_config:
             policyType === 'watch_rest'
               ? {
-                  block_workdays: blockWorkdays,
-                  holiday_all_day: holidayAllDay,
+                  workday_mode: workdayMode,
+                  workday_start: workdayStart,
+                  workday_end: workdayEnd,
+                  holiday_mode: holidayMode,
                   holiday_start: holidayStart,
                   holiday_end: holidayEnd,
+                  block_workdays: workdayMode === 'block',
+                  holiday_all_day: holidayMode === 'all_day',
                   watch_limit_min: Number(watchLimitMin),
                   rest_duration_min: Number(restDurationMin),
                   active_threshold_kbps: Number(activeThresholdKBps),
@@ -1143,50 +1157,81 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                 </div>
 
                 {policyType === 'watch_rest' && (
-                  <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="flex items-center gap-2 font-medium text-slate-800 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={blockWorkdays}
-                          onChange={(e) => setBlockWorkdays(e.target.checked)}
-                          className="rounded border-slate-300 text-teal-600"
-                        />
-                        工作日全天禁止使用（可在「节假日与时间周期」自定义法定节假日/调休）
-                      </label>
+                  <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3.5 text-xs">
+                    {/* Workday Mode */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-slate-800 w-24 shrink-0">工作日策略：</span>
+                        {[
+                          { v: 'block', l: '禁止使用' },
+                          { v: 'all_day', l: '全天可用' },
+                          { v: 'window', l: '指定时间段' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.v}
+                            type="button"
+                            onClick={() => setWorkdayMode(opt.v as 'block' | 'all_day' | 'window')}
+                            className={`px-2.5 py-1 rounded-md border cursor-pointer ${
+                              workdayMode === opt.v
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-white text-slate-600 border-slate-300'
+                            }`}
+                          >
+                            {opt.l}
+                          </button>
+                        ))}
+                      </div>
+                      {workdayMode === 'window' && (
+                        <div className="grid grid-cols-2 gap-3 pl-0 sm:pl-26">
+                          <div>
+                            <label className="block text-[11px] text-slate-500 mb-1">工作日允许开始</label>
+                            <input
+                              type="time"
+                              value={workdayStart}
+                              onChange={(e) => setWorkdayStart(e.target.value)}
+                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-500 mb-1">工作日允许结束</label>
+                            <input
+                              type="time"
+                              value={workdayEnd}
+                              onChange={(e) => setWorkdayEnd(e.target.value)}
+                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-slate-700">节假日可用时间：</span>
-                        <button
-                          type="button"
-                          onClick={() => setHolidayAllDay(true)}
-                          className={`px-2.5 py-1 rounded-md border cursor-pointer ${
-                            holidayAllDay
-                              ? 'bg-teal-600 text-white border-teal-600'
-                              : 'bg-white text-slate-600 border-slate-300'
-                          }`}
-                        >
-                          全天可用
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setHolidayAllDay(false)}
-                          className={`px-2.5 py-1 rounded-md border cursor-pointer ${
-                            !holidayAllDay
-                              ? 'bg-teal-600 text-white border-teal-600'
-                              : 'bg-white text-slate-600 border-slate-300'
-                          }`}
-                        >
-                          指定时间段
-                        </button>
+                    {/* Holiday Mode */}
+                    <div className="space-y-2 pt-2 border-t border-teal-200/70">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-slate-800 w-24 shrink-0">节假日策略：</span>
+                        {[
+                          { v: 'block', l: '禁止使用' },
+                          { v: 'all_day', l: '全天可用' },
+                          { v: 'window', l: '指定时间段' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.v}
+                            type="button"
+                            onClick={() => setHolidayMode(opt.v as 'block' | 'all_day' | 'window')}
+                            className={`px-2.5 py-1 rounded-md border cursor-pointer ${
+                              holidayMode === opt.v
+                                ? 'bg-teal-600 text-white border-teal-600'
+                                : 'bg-white text-slate-600 border-slate-300'
+                            }`}
+                          >
+                            {opt.l}
+                          </button>
+                        ))}
                       </div>
-
-                      {!holidayAllDay && (
-                        <div className="grid grid-cols-2 gap-3">
+                      {holidayMode === 'window' && (
+                        <div className="grid grid-cols-2 gap-3 pl-0 sm:pl-26">
                           <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">允许开始时间</label>
+                            <label className="block text-[11px] text-slate-500 mb-1">节假日允许开始</label>
                             <input
                               type="time"
                               value={holidayStart}
@@ -1195,7 +1240,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">允许结束时间</label>
+                            <label className="block text-[11px] text-slate-500 mb-1">节假日允许结束</label>
                             <input
                               type="time"
                               value={holidayEnd}

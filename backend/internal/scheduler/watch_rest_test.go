@@ -138,3 +138,30 @@ func TestWatchRest_ResetWhenOffReachesRestDuration(t *testing.T) {
 		t.Fatalf("after restart 20m expected watching 1200s: blocked=%v state=%s watchSec=%d", blocked, st.State, st.AccumulatedWatchSec)
 	}
 }
+
+func TestWatchRest_WorkdayAndHolidayIndependentModes(t *testing.T) {
+	cfg := domain.WatchRestConfig{
+		WorkdayMode:     "window",
+		WorkdayStart:    "18:00",
+		WorkdayEnd:      "20:00",
+		HolidayMode:     "window",
+		HolidayStart:    "07:00",
+		HolidayEnd:      "21:00",
+		WatchLimitMin:   40,
+		RestDurationMin: 15,
+	}
+
+	wedDaytime := time.Date(2026, 12, 30, 15, 0, 0, 0, time.Local)
+	wedEvening := time.Date(2026, 12, 30, 19, 0, 0, 0, time.Local)
+	if IsInAllowedWindow(wedDaytime, cfg, false) {
+		t.Fatal("expected workday 15:00 blocked outside 18:00~20:00")
+	}
+	if !IsInAllowedWindow(wedEvening, cfg, false) {
+		t.Fatal("expected workday 19:00 allowed inside 18:00~20:00")
+	}
+
+	satMorning := time.Date(2026, 12, 26, 8, 30, 0, 0, time.Local)
+	if !IsInAllowedWindow(satMorning, cfg, true) {
+		t.Fatal("expected holiday 08:30 allowed inside 07:00~21:00")
+	}
+}

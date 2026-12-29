@@ -31,21 +31,11 @@ type Router struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-type Profile struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	Name      string    `gorm:"size:64;not null" json:"name"`
-	Avatar    string    `gorm:"size:255" json:"avatar"`
-	Note      string    `gorm:"size:255" json:"note"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
 // Device 代表纳管到某台爱快路由器下的受控设备（路由 + MAC 唯一维度）。
 type Device struct {
 	ID          uint            `gorm:"primaryKey" json:"id"`
 	RouterID    uint            `gorm:"uniqueIndex:idx_router_mac;not null" json:"router_id"`
 	RouterName  string          `gorm:"-" json:"router_name,omitempty"`
-	ProfileID   *uint           `gorm:"index" json:"profile_id,omitempty"`
 	MAC         string          `gorm:"size:32;uniqueIndex:idx_router_mac;not null" json:"mac"`
 	Alias       string          `gorm:"size:128" json:"alias"`
 	Hostname    string          `gorm:"size:128" json:"hostname"`
@@ -86,13 +76,20 @@ type HolidayOverride struct {
 
 // WatchRestConfig 观影/使用-休息循环策略配置（存于 ControlPolicy.ExtraConfig JSON 中）。
 type WatchRestConfig struct {
-	BlockWorkdays       bool   `json:"block_workdays"`        // 工作日是否禁止使用
-	HolidayAllDay       bool   `json:"holiday_all_day"`       // 节假日是否全天可用（false 则按 HolidayStart~HolidayEnd）
-	HolidayStart        string `json:"holiday_start"`         // 如 "07:00"
-	HolidayEnd          string `json:"holiday_end"`           // 如 "21:00"
-	WatchLimitMin       int    `json:"watch_limit_min"`       // 单次可连续观看分钟数（如 40）
-	RestDurationMin     int    `json:"rest_duration_min"`     // 强制休息分钟数（如 15），同时作为关机清零阈值
-	ActiveThresholdKBps int    `json:"active_threshold_kbps"` // 判定电视正在观看的实时速率阈值（KB/s，0 表示只要在线即算观看）
+	// 工作日模式: block（禁止使用）| all_day（全天可用）| window（指定时段可用）
+	WorkdayMode  string `json:"workday_mode,omitempty"`
+	WorkdayStart string `json:"workday_start,omitempty"` // 如 "18:00"
+	WorkdayEnd   string `json:"workday_end,omitempty"`   // 如 "20:00"
+	// 节假日模式: block（禁止使用）| all_day（全天可用）| window（指定时段可用）
+	HolidayMode  string `json:"holiday_mode,omitempty"`
+	HolidayStart string `json:"holiday_start,omitempty"` // 如 "07:00"
+	HolidayEnd   string `json:"holiday_end,omitempty"`   // 如 "21:00"
+	// 旧版兼容字段（若 WorkdayMode / HolidayMode 为空时自动回退）
+	BlockWorkdays       bool `json:"block_workdays"`
+	HolidayAllDay       bool `json:"holiday_all_day"`
+	WatchLimitMin       int  `json:"watch_limit_min"`       // 单次可连续观看分钟数（如 40）
+	RestDurationMin     int  `json:"rest_duration_min"`     // 强制休息分钟数（如 15），同时作为关机清零阈值
+	ActiveThresholdKBps int  `json:"active_threshold_kbps"` // 判定正在观看的实时速率阈值（KB/s，0 表示只要在线即算观看）
 }
 
 // WatchRestState 观影/使用-休息策略的运行时持久化状态（重启不丢失）。
@@ -142,6 +139,7 @@ type AuditLog struct {
 	Category        string     `gorm:"size:32;index;not null;default:operation" json:"category"` // operation | execution
 	UserID          uint       `gorm:"index" json:"user_id"`
 	Username        string     `gorm:"size:64" json:"username"`
+	ClientIP        string     `gorm:"size:64" json:"client_ip,omitempty"`
 	RouterID        *uint      `gorm:"index" json:"router_id,omitempty"`
 	DeviceID        *uint      `gorm:"index" json:"device_id,omitempty"`
 	DeviceName      string     `gorm:"size:128" json:"device_name,omitempty"`

@@ -40,7 +40,6 @@ func Open(cfg *config.Config) (*gorm.DB, error) {
 	if err := db.AutoMigrate(
 		&domain.User{},
 		&domain.Router{},
-		&domain.Profile{},
 		&domain.Device{},
 		&domain.TimeSchedule{},
 		&domain.HolidayOverride{},

@@ -35,7 +35,17 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	var user domain.User
-	if err := h.db.Where("username = ?", strings.TrimSpace(req.Username)).First(&user).Error; err != nil {
+	username := strings.TrimSpace(req.Username)
+	if err := h.db.Where("username = ?", username).First(&user).Error; err != nil {
+		_ = h.db.Create(&domain.AuditLog{
+			Category:   "operation",
+			Username:   username,
+			ClientIP:   c.ClientIP(),
+			Action:     "auth.login_failed",
+			TargetType: "system",
+			Detail:     "尝试登录失败：账号不存在",
+			Status:     "failed",
+		}).Error
 		Err(c, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
@@ -44,6 +54,16 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
+		_ = h.db.Create(&domain.AuditLog{
+			Category:   "operation",
+			UserID:     user.ID,
+			Username:   user.Username,
+			ClientIP:   c.ClientIP(),
+			Action:     "auth.login_failed",
+			TargetType: "system",
+			Detail:     "尝试登录失败：密码错误",
+			Status:     "failed",
+		}).Error
 		Err(c, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
@@ -57,6 +77,17 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	now := time.Now()
 	h.db.Model(&user).Update("last_login_at", &now)
 	user.LastLoginAt = &now
+
+	_ = h.db.Create(&domain.AuditLog{
+		Category:   "operation",
+		UserID:     user.ID,
+		Username:   user.Username,
+		ClientIP:   c.ClientIP(),
+		Action:     "auth.login",
+		TargetType: "system",
+		Detail:     "成功登录管理后台",
+		Status:     "success",
+	}).Error
 
 	OK(c, gin.H{
 		"token": token,

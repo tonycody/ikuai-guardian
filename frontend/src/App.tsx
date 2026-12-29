@@ -10,7 +10,6 @@ import { DevicesPage } from './pages/DevicesPage'
 import { SchedulesPage } from './pages/SchedulesPage'
 import { ActivitiesPage } from './pages/ActivitiesPage'
 import { SettingsPage } from './pages/SettingsPage'
-import { PlaceholderPage } from './pages/PlaceholderPage'
 
 export function App() {
   const [loading, setLoading] = useState(true)
@@ -83,21 +82,8 @@ export function App() {
           <Route path="/" element={<DashboardPage user={user} />} />
           <Route path="/routers" element={<RoutersPage user={user} />} />
           <Route path="/devices" element={<DevicesPage user={user} />} />
-          <Route
-            path="/profiles"
-            element={
-              <PlaceholderPage
-                title="家庭成员管理"
-                description="将多台设备归属到家庭成员，支持按成员批量断网、放行与套用时间策略。"
-                endpoints={[
-                  'CRUD /api/v4.0/mac-objects',
-                  'CRUD /api/v4.0/security/terminals',
-                ]}
-              />
-            }
-          />
           <Route path="/schedules" element={<SchedulesPage user={user} />} />
-          <Route path="/audit-logs" element={<ActivitiesPage />} />
+          <Route path="/audit-logs" element={<ActivitiesPage user={user} />} />
           <Route path="/settings" element={<SettingsPage user={user} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

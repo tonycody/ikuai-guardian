@@ -4,7 +4,6 @@ import {
   LayoutDashboard,
   Router,
   Laptop,
-  Users,
   Clock,
   FileText,
   Settings,
@@ -24,9 +23,8 @@ interface LayoutProps {
 const primaryNavItems = [
   { to: '/', label: '概览仪表盘', icon: LayoutDashboard },
   { to: '/devices', label: '设备管理', icon: Laptop },
-  { to: '/profiles', label: '家庭成员', icon: Users },
-  { to: '/schedules', label: '时间周期与策略', icon: Clock },
-  { to: '/audit-logs', label: '行为动态', icon: FileText },
+  { to: '/schedules', label: '节假日与周期', icon: Clock },
+  { to: '/audit-logs', label: '审计与动态', icon: FileText },
 ]
 
 const systemNavItems = [
