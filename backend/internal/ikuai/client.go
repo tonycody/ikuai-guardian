@@ -192,7 +192,7 @@ func parseClientsList(raw json.RawMessage, isOnline bool) []DiscoveredClient {
 	return out
 }
 
-// sanitizeComment 清洗爱快 4.0 备注字段，过滤 [ ] = 等会导致固件返回 2005 Invalid characters 的特殊字符。
+// sanitizeComment 清洗爱快 4.0 备注字段，过滤空格与 [ ] = 等会导致固件返回 2005 Invalid characters 的字符。
 func sanitizeComment(s string) string {
 	var b strings.Builder
 	count := 0
@@ -200,13 +200,18 @@ func sanitizeComment(s string) string {
 		if count >= 60 {
 			break
 		}
+		if r == ' ' {
+			b.WriteRune('_')
+			count++
+			continue
+		}
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
-			r == '_' || r == '-' || r == ' ' || (r >= 0x4e00 && r <= 0x9fff) {
+			r == '_' || r == '-' || (r >= 0x4e00 && r <= 0x9fff) {
 			b.WriteRune(r)
 			count++
 		}
 	}
-	return strings.TrimSpace(b.String())
+	return b.String()
 }
 
 // CreateMacRule 创建爱快 MAC 访问控制规则（黑名单模式下实现断网/宵禁）。
