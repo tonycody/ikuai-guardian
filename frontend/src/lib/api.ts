@@ -119,17 +119,20 @@ export interface DiscoveredClient {
 }
 
 export interface WatchRestConfig {
-  workday_mode?: 'block' | 'all_day' | 'window'
-  workday_start?: string
-  workday_end?: string
-  holiday_mode?: 'block' | 'all_day' | 'window'
-  holiday_start?: string
-  holiday_end?: string
-  block_workdays: boolean
-  holiday_all_day: boolean
+  date_scope: 'holiday' | 'workday' | 'all' | 'custom_range'
+  date_start?: string
+  date_end?: string
+  all_day: boolean
+  start_time?: string
+  end_time?: string
   watch_limit_min: number
   rest_duration_min: number
   active_threshold_kbps: number
+  // 旧版兼容字段
+  block_workdays?: boolean
+  holiday_all_day?: boolean
+  holiday_start?: string
+  holiday_end?: string
 }
 
 export interface WatchRestState {

@@ -24,48 +24,68 @@ func IsHoliday(now time.Time, overrides map[string]string) bool {
 	return wd == time.Saturday || wd == time.Sunday
 }
 
-// resolveDayPolicy 统一解析某日（工作日或节假日）的生效模式及起止时间（兼容旧字段）。
-func resolveDayPolicy(cfg domain.WatchRestConfig, isHoliday bool) (mode, start, end string) {
-	if isHoliday {
-		mode = strings.TrimSpace(cfg.HolidayMode)
-		if mode == "" {
-			if cfg.HolidayAllDay {
-				mode = "all_day"
-			} else {
-				mode = "window"
-			}
-		}
-		return mode, strings.TrimSpace(cfg.HolidayStart), strings.TrimSpace(cfg.HolidayEnd)
-	}
-	mode = strings.TrimSpace(cfg.WorkdayMode)
-	if mode == "" {
+// normalizeWatchRestConfig 规范化配置并向后兼容旧字段。
+func normalizeWatchRestConfig(cfg domain.WatchRestConfig) domain.WatchRestConfig {
+	if cfg.DateScope == "" {
 		if cfg.BlockWorkdays {
-			mode = "block"
+			cfg.DateScope = "holiday"
 		} else {
-			mode = "all_day"
+			cfg.DateScope = "all"
+		}
+		if cfg.HolidayAllDay {
+			cfg.AllDay = true
 		}
 	}
-	return mode, strings.TrimSpace(cfg.WorkdayStart), strings.TrimSpace(cfg.WorkdayEnd)
+	if cfg.StartTime == "" && cfg.HolidayStart != "" {
+		cfg.StartTime = cfg.HolidayStart
+	}
+	if cfg.EndTime == "" && cfg.HolidayEnd != "" {
+		cfg.EndTime = cfg.HolidayEnd
+	}
+	return cfg
+}
+
+// isDateAllowed 判断某一天是否在规则的适用日期范围内。
+func isDateAllowed(day time.Time, cfg domain.WatchRestConfig, isHoliday bool) bool {
+	cfg = normalizeWatchRestConfig(cfg)
+	switch cfg.DateScope {
+	case "holiday":
+		return isHoliday
+	case "workday":
+		return !isHoliday
+	case "custom_range":
+		d := day.Format("2006-01-02")
+		if cfg.DateStart != "" && d < cfg.DateStart {
+			return false
+		}
+		if cfg.DateEnd != "" && d > cfg.DateEnd {
+			return false
+		}
+		return true
+	default: // "all"（工作日 + 节假日都有效）
+		return true
+	}
 }
 
 // IsInAllowedWindow 判断当前时刻是否处于允许使用的日期与时间窗口内。
 func IsInAllowedWindow(now time.Time, cfg domain.WatchRestConfig, isHoliday bool) bool {
-	mode, start, end := resolveDayPolicy(cfg, isHoliday)
-	switch mode {
-	case "block":
+	cfg = normalizeWatchRestConfig(cfg)
+	if !isDateAllowed(now, cfg, isHoliday) {
 		return false
-	case "all_day":
-		return true
-	default: // window
-		if start == "" || end == "" {
-			return true
-		}
-		hhmm := now.Format("15:04")
-		if start <= end {
-			return hhmm >= start && hhmm <= end
-		}
-		return hhmm >= start || hhmm <= end
 	}
+	if cfg.AllDay {
+		return true
+	}
+	start := strings.TrimSpace(cfg.StartTime)
+	end := strings.TrimSpace(cfg.EndTime)
+	if start == "" || end == "" {
+		return true
+	}
+	hhmm := now.Format("15:04")
+	if start <= end {
+		return hhmm >= start && hhmm <= end
+	}
+	return hhmm >= start || hhmm <= end
 }
 
 // EvaluateWatchRestStep 执行单次状态机推进，返回当前是否应对设备实施断网（shouldBlock）。
@@ -374,11 +394,11 @@ func (e *WatchRestEngine) recordExecutionEvent(
 		if prevState == "resting" {
 			action = "rule.rest_end"
 			detail = fmt.Sprintf("「%s」强制休息已满 %d 分钟，已自动恢复上网", device.Alias, cfg.RestDurationMin)
-			nextAt, nextDesc = nextWindowEndHint(now, cfg, IsHoliday(now, overrides))
+			nextAt, nextDesc = nextWindowEndHint(now, cfg)
 		} else if prevState == "blocked_window" {
 			action = "rule.allow_window"
 			detail = fmt.Sprintf("「%s」进入允许使用时段，已自动恢复放行", device.Alias)
-			nextAt, nextDesc = nextWindowEndHint(now, cfg, IsHoliday(now, overrides))
+			nextAt, nextDesc = nextWindowEndHint(now, cfg)
 		} else if prevState == "paused" {
 			action = "rule.watch_reset"
 			detail = fmt.Sprintf("「%s」关闭/待机已满 %d 分钟，累计观看时长已清零重置", device.Alias, cfg.RestDurationMin)
@@ -409,19 +429,20 @@ func (e *WatchRestEngine) recordExecutionEvent(
 }
 
 func nextAllowedWindowStart(now time.Time, cfg domain.WatchRestConfig, overrides map[string]string) *time.Time {
-	for offset := 0; offset <= 14; offset++ {
+	cfg = normalizeWatchRestConfig(cfg)
+	startHHMM := "00:00"
+	if !cfg.AllDay && strings.TrimSpace(cfg.StartTime) != "" {
+		startHHMM = strings.TrimSpace(cfg.StartTime)
+	}
+	var sh, sm int
+	_, _ = fmt.Sscanf(startHHMM, "%d:%d", &sh, &sm)
+
+	for offset := 0; offset <= 30; offset++ {
 		day := now.AddDate(0, 0, offset)
 		isHol := IsHoliday(day, overrides)
-		mode, start, _ := resolveDayPolicy(cfg, isHol)
-		if mode == "block" {
+		if !isDateAllowed(day, cfg, isHol) {
 			continue
 		}
-		startHHMM := "00:00"
-		if mode == "window" && start != "" {
-			startHHMM = start
-		}
-		var sh, sm int
-		_, _ = fmt.Sscanf(startHHMM, "%d:%d", &sh, &sm)
 		candidate := time.Date(day.Year(), day.Month(), day.Day(), sh, sm, 0, 0, day.Location())
 		if candidate.After(now) {
 			return &candidate
@@ -430,11 +451,11 @@ func nextAllowedWindowStart(now time.Time, cfg domain.WatchRestConfig, overrides
 	return nil
 }
 
-func nextWindowEndHint(now time.Time, cfg domain.WatchRestConfig, isHoliday bool) (*time.Time, string) {
-	mode, _, end := resolveDayPolicy(cfg, isHoliday)
-	if mode == "window" && end != "" {
+func nextWindowEndHint(now time.Time, cfg domain.WatchRestConfig) (*time.Time, string) {
+	cfg = normalizeWatchRestConfig(cfg)
+	if !cfg.AllDay && strings.TrimSpace(cfg.EndTime) != "" {
 		var eh, em int
-		if _, err := fmt.Sscanf(end, "%d:%d", &eh, &em); err == nil {
+		if _, err := fmt.Sscanf(strings.TrimSpace(cfg.EndTime), "%d:%d", &eh, &em); err == nil {
 			endT := time.Date(now.Year(), now.Month(), now.Day(), eh, em, 0, 0, now.Location())
 			if endT.After(now) {
 				desc := fmt.Sprintf("预计今日 %s 结束允许时段并断网", endT.Format("15:04"))

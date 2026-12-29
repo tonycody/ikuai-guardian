@@ -70,15 +70,16 @@ function formatWatchRestSummary(p: ControlPolicy) {
   const cfg = parseWatchRestConfig(p.extra_config)
   if (!cfg) return '观影休息规则'
   const parts: string[] = []
-  const wMode = cfg.workday_mode || (cfg.block_workdays ? 'block' : 'all_day')
-  if (wMode === 'block') parts.push('工作日禁用')
-  else if (wMode === 'all_day') parts.push('工作日全天可用')
-  else parts.push(`工作日 ${cfg.workday_start || '18:00'}~${cfg.workday_end || '20:00'}`)
+  const scope = cfg.date_scope || (cfg.block_workdays ? 'holiday' : 'all')
+  if (scope === 'holiday') parts.push('仅节假日')
+  else if (scope === 'workday') parts.push('仅工作日')
+  else if (scope === 'custom_range') parts.push(`${cfg.date_start || ''} ~ ${cfg.date_end || ''}`)
+  else parts.push('每天（工作日+节假日）')
 
-  const hMode = cfg.holiday_mode || (cfg.holiday_all_day ? 'all_day' : 'window')
-  if (hMode === 'block') parts.push('节假日禁用')
-  else if (hMode === 'all_day') parts.push('节假日全天可用')
-  else parts.push(`节假日 ${cfg.holiday_start || '07:00'}~${cfg.holiday_end || '21:00'}`)
+  const isAllDay = cfg.date_scope ? cfg.all_day : !!cfg.holiday_all_day
+  const st = cfg.start_time || cfg.holiday_start || '07:00'
+  const et = cfg.end_time || cfg.holiday_end || '21:00'
+  parts.push(isAllDay ? '全天可用' : `${st}~${et} 可用`)
 
   if (cfg.watch_limit_min > 0) {
     parts.push(`看 ${cfg.watch_limit_min} 分钟休 ${cfg.rest_duration_min} 分钟`)
@@ -165,12 +166,12 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [startTime, setStartTime] = useState('22:00')
   const [endTime, setEndTime] = useState('07:00')
   // Watch-Rest (TV Mode) fields
-  const [workdayMode, setWorkdayMode] = useState<'block' | 'all_day' | 'window'>('block')
-  const [workdayStart, setWorkdayStart] = useState('18:00')
-  const [workdayEnd, setWorkdayEnd] = useState('20:00')
-  const [holidayMode, setHolidayMode] = useState<'block' | 'all_day' | 'window'>('window')
-  const [holidayStart, setHolidayStart] = useState('07:00')
-  const [holidayEnd, setHolidayEnd] = useState('21:00')
+  const [wrDateScope, setWrDateScope] = useState<'holiday' | 'workday' | 'all' | 'custom_range'>('holiday')
+  const [wrDateStart, setWrDateStart] = useState('2026-07-01')
+  const [wrDateEnd, setWrDateEnd] = useState('2026-08-31')
+  const [wrAllDay, setWrAllDay] = useState(false)
+  const [wrStartTime, setWrStartTime] = useState('07:00')
+  const [wrEndTime, setWrEndTime] = useState('21:00')
   const [watchLimitMin, setWatchLimitMin] = useState(40)
   const [restDurationMin, setRestDurationMin] = useState(15)
   const [activeThresholdKBps, setActiveThresholdKBps] = useState(50)
@@ -377,14 +378,12 @@ export function DevicesPage({ user }: { user: UserInfo }) {
           watch_rest_config:
             policyType === 'watch_rest'
               ? {
-                  workday_mode: workdayMode,
-                  workday_start: workdayStart,
-                  workday_end: workdayEnd,
-                  holiday_mode: holidayMode,
-                  holiday_start: holidayStart,
-                  holiday_end: holidayEnd,
-                  block_workdays: workdayMode === 'block',
-                  holiday_all_day: holidayMode === 'all_day',
+                  date_scope: wrDateScope,
+                  date_start: wrDateScope === 'custom_range' ? wrDateStart : '',
+                  date_end: wrDateScope === 'custom_range' ? wrDateEnd : '',
+                  all_day: wrAllDay,
+                  start_time: wrStartTime,
+                  end_time: wrEndTime,
                   watch_limit_min: Number(watchLimitMin),
                   rest_duration_min: Number(restDurationMin),
                   active_threshold_kbps: Number(activeThresholdKBps),
@@ -1158,21 +1157,26 @@ export function DevicesPage({ user }: { user: UserInfo }) {
 
                 {policyType === 'watch_rest' && (
                   <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3.5 text-xs">
-                    {/* Workday Mode */}
+                    {/* Step 1: 适用日期范围 */}
                     <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-slate-800 w-24 shrink-0">工作日策略：</span>
+                      <label className="block font-semibold text-slate-800">
+                        1. 适用日期范围（非适用日期自动禁止使用）
+                      </label>
+                      <div className="flex flex-wrap gap-2">
                         {[
-                          { v: 'block', l: '禁止使用' },
-                          { v: 'all_day', l: '全天可用' },
-                          { v: 'window', l: '指定时间段' },
+                          { v: 'holiday', l: '仅节假日' },
+                          { v: 'workday', l: '仅工作日' },
+                          { v: 'all', l: '每天（工作日+节假日）' },
+                          { v: 'custom_range', l: '自定义日期区间' },
                         ].map((opt) => (
                           <button
                             key={opt.v}
                             type="button"
-                            onClick={() => setWorkdayMode(opt.v as 'block' | 'all_day' | 'window')}
-                            className={`px-2.5 py-1 rounded-md border cursor-pointer ${
-                              workdayMode === opt.v
+                            onClick={() =>
+                              setWrDateScope(opt.v as 'holiday' | 'workday' | 'all' | 'custom_range')
+                            }
+                            className={`px-3 py-1.5 rounded-lg border font-medium cursor-pointer ${
+                              wrDateScope === opt.v
                                 ? 'bg-slate-900 text-white border-slate-900'
                                 : 'bg-white text-slate-600 border-slate-300'
                             }`}
@@ -1181,23 +1185,25 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                           </button>
                         ))}
                       </div>
-                      {workdayMode === 'window' && (
-                        <div className="grid grid-cols-2 gap-3 pl-0 sm:pl-26">
+                      {wrDateScope === 'custom_range' && (
+                        <div className="grid grid-cols-2 gap-3 pt-1">
                           <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">工作日允许开始</label>
+                            <label className="block text-[11px] text-slate-500 mb-1">开始日期</label>
                             <input
-                              type="time"
-                              value={workdayStart}
-                              onChange={(e) => setWorkdayStart(e.target.value)}
+                              type="date"
+                              required
+                              value={wrDateStart}
+                              onChange={(e) => setWrDateStart(e.target.value)}
                               className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">工作日允许结束</label>
+                            <label className="block text-[11px] text-slate-500 mb-1">结束日期</label>
                             <input
-                              type="time"
-                              value={workdayEnd}
-                              onChange={(e) => setWorkdayEnd(e.target.value)}
+                              type="date"
+                              required
+                              value={wrDateEnd}
+                              onChange={(e) => setWrDateEnd(e.target.value)}
                               className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
                             />
                           </div>
@@ -1205,46 +1211,50 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       )}
                     </div>
 
-                    {/* Holiday Mode */}
+                    {/* Step 2: 可用时段 */}
                     <div className="space-y-2 pt-2 border-t border-teal-200/70">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-slate-800 w-24 shrink-0">节假日策略：</span>
-                        {[
-                          { v: 'block', l: '禁止使用' },
-                          { v: 'all_day', l: '全天可用' },
-                          { v: 'window', l: '指定时间段' },
-                        ].map((opt) => (
-                          <button
-                            key={opt.v}
-                            type="button"
-                            onClick={() => setHolidayMode(opt.v as 'block' | 'all_day' | 'window')}
-                            className={`px-2.5 py-1 rounded-md border cursor-pointer ${
-                              holidayMode === opt.v
-                                ? 'bg-teal-600 text-white border-teal-600'
-                                : 'bg-white text-slate-600 border-slate-300'
-                            }`}
-                          >
-                            {opt.l}
-                          </button>
-                        ))}
+                        <span className="font-semibold text-slate-800">2. 可用时间段：</span>
+                        <button
+                          type="button"
+                          onClick={() => setWrAllDay(true)}
+                          className={`px-3 py-1 rounded-md border font-medium cursor-pointer ${
+                            wrAllDay
+                              ? 'bg-teal-600 text-white border-teal-600'
+                              : 'bg-white text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          全天可用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setWrAllDay(false)}
+                          className={`px-3 py-1 rounded-md border font-medium cursor-pointer ${
+                            !wrAllDay
+                              ? 'bg-teal-600 text-white border-teal-600'
+                              : 'bg-white text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          指定时间段
+                        </button>
                       </div>
-                      {holidayMode === 'window' && (
-                        <div className="grid grid-cols-2 gap-3 pl-0 sm:pl-26">
+                      {!wrAllDay && (
+                        <div className="grid grid-cols-2 gap-3">
                           <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">节假日允许开始</label>
+                            <label className="block text-[11px] text-slate-500 mb-1">允许开始时间</label>
                             <input
                               type="time"
-                              value={holidayStart}
-                              onChange={(e) => setHolidayStart(e.target.value)}
+                              value={wrStartTime}
+                              onChange={(e) => setWrStartTime(e.target.value)}
                               className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">节假日允许结束</label>
+                            <label className="block text-[11px] text-slate-500 mb-1">允许结束时间</label>
                             <input
                               type="time"
-                              value={holidayEnd}
-                              onChange={(e) => setHolidayEnd(e.target.value)}
+                              value={wrEndTime}
+                              onChange={(e) => setWrEndTime(e.target.value)}
                               className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
                             />
                           </div>

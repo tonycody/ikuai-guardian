@@ -76,20 +76,23 @@ type HolidayOverride struct {
 
 // WatchRestConfig 观影/使用-休息循环策略配置（存于 ControlPolicy.ExtraConfig JSON 中）。
 type WatchRestConfig struct {
-	// 工作日模式: block（禁止使用）| all_day（全天可用）| window（指定时段可用）
-	WorkdayMode  string `json:"workday_mode,omitempty"`
-	WorkdayStart string `json:"workday_start,omitempty"` // 如 "18:00"
-	WorkdayEnd   string `json:"workday_end,omitempty"`   // 如 "20:00"
-	// 节假日模式: block（禁止使用）| all_day（全天可用）| window（指定时段可用）
-	HolidayMode  string `json:"holiday_mode,omitempty"`
-	HolidayStart string `json:"holiday_start,omitempty"` // 如 "07:00"
-	HolidayEnd   string `json:"holiday_end,omitempty"`   // 如 "21:00"
-	// 旧版兼容字段（若 WorkdayMode / HolidayMode 为空时自动回退）
-	BlockWorkdays       bool `json:"block_workdays"`
-	HolidayAllDay       bool `json:"holiday_all_day"`
-	WatchLimitMin       int  `json:"watch_limit_min"`       // 单次可连续观看分钟数（如 40）
-	RestDurationMin     int  `json:"rest_duration_min"`     // 强制休息分钟数（如 15），同时作为关机清零阈值
-	ActiveThresholdKBps int  `json:"active_threshold_kbps"` // 判定正在观看的实时速率阈值（KB/s，0 表示只要在线即算观看）
+	// 适用日期范围: holiday（仅节假日）| workday（仅工作日）| all（每天）| custom_range（自定义日期区间）
+	DateScope string `json:"date_scope,omitempty"`
+	DateStart string `json:"date_start,omitempty"` // YYYY-MM-DD (custom_range 必填)
+	DateEnd   string `json:"date_end,omitempty"`   // YYYY-MM-DD (custom_range 必填)
+	// 允许时段设置
+	AllDay    bool   `json:"all_day"`
+	StartTime string `json:"start_time,omitempty"` // 如 "07:00"
+	EndTime   string `json:"end_time,omitempty"`   // 如 "21:00"
+	// 观影与休息循环参数
+	WatchLimitMin       int `json:"watch_limit_min"`       // 单次可连续观看分钟数（如 40）
+	RestDurationMin     int `json:"rest_duration_min"`     // 强制休息分钟数（如 15），同时作为关机清零阈值
+	ActiveThresholdKBps int `json:"active_threshold_kbps"` // 判定正在观看的实时速率阈值（KB/s，0 表示只要在线即算观看）
+	// 旧版兼容字段
+	BlockWorkdays bool   `json:"block_workdays,omitempty"`
+	HolidayAllDay bool   `json:"holiday_all_day,omitempty"`
+	HolidayStart  string `json:"holiday_start,omitempty"`
+	HolidayEnd    string `json:"holiday_end,omitempty"`
 }
 
 // WatchRestState 观影/使用-休息策略的运行时持久化状态（重启不丢失）。
