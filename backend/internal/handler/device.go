@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -320,20 +322,50 @@ func (h *DeviceHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	// 尽力清理已同步到爱快 4.0 路由器上的托管规则
+	force := c.Query("force") == "true"
+	cleanedRemote := 0
+	var cleanupErrs []string
+
+	// 逆向清理：删除该设备在爱快 4.0 路由器上的全部规则 + 按设备 MAC 命名空间扫尾
 	var router domain.Router
-	if err := h.db.First(&router, device.RouterID).Error; err == nil && router.BaseURL != "" && router.Token != "" {
+	if len(device.Policies) > 0 && h.db.First(&router, device.RouterID).Error == nil && router.BaseURL != "" && router.Token != "" {
 		client := ikuai.NewClient(router.BaseURL, router.Token)
 		for _, p := range device.Policies {
 			if p.IkuaiRuleID == "" {
 				continue
 			}
+			var delErr error
 			switch p.PolicyType {
 			case "block", "watch_rest":
-				_ = client.DeleteMacRule(c.Request.Context(), p.IkuaiRuleID)
+				delErr = client.DeleteMacRule(c.Request.Context(), p.IkuaiRuleID)
 			case "qos":
-				_ = client.DeleteQoSMacRule(c.Request.Context(), p.IkuaiRuleID)
+				delErr = client.DeleteQoSMacRule(c.Request.Context(), p.IkuaiRuleID)
 			}
+			if delErr != nil {
+				cleanupErrs = append(cleanupErrs, fmt.Sprintf("规则 %s(%s): %v", p.IkuaiTagName, p.IkuaiRuleID, delErr))
+			} else {
+				cleanedRemote++
+			}
+		}
+
+		macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
+		swept, sweepErr := client.CleanupManagedRules(c.Request.Context(), func(tag string) bool {
+			return strings.Contains(strings.ToLower(tag), "_"+macCompact+"_")
+		})
+		cleanedRemote += swept
+		if sweepErr != nil {
+			cleanupErrs = append(cleanupErrs, sweepErr.Error())
+		}
+	}
+
+	if len(cleanupErrs) > 0 && !force {
+		Err(c, http.StatusBadGateway, fmt.Sprintf("清理爱快路由器上该设备的规则失败，为防止路由器残留脏规则已中止删除：%s。请恢复路由连通性后重试，或使用强制删除。", strings.Join(cleanupErrs, "; ")))
+		return
+	}
+
+	for _, p := range device.Policies {
+		if h.engine != nil {
+			h.engine.ClearCache(p.ID)
 		}
 	}
 
@@ -344,14 +376,28 @@ func (h *DeviceHandler) Delete(c *gin.Context) {
 		if err := tx.Where("device_id = ?", device.ID).Delete(&domain.ControlPolicy{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&device).Error
+		if err := tx.Delete(&device).Error; err != nil {
+			return err
+		}
+		return tx.Create(&domain.AuditLog{
+			Username:   "admin",
+			Action:     "device.delete",
+			TargetType: "device",
+			TargetID:   strconv.FormatUint(uint64(device.ID), 10),
+			Detail:     fmt.Sprintf("删除控制设备 %s(%s)，清理本地策略 %d 条、爱快远端规则 %d 条 (force=%v)", device.Alias, device.MAC, len(device.Policies), cleanedRemote, force),
+			Status:     "success",
+		}).Error
 	})
 	if err != nil {
 		Err(c, http.StatusInternalServerError, "删除控制设备失败: "+err.Error())
 		return
 	}
 
-	OK(c, gin.H{"deleted_id": device.ID})
+	OK(c, gin.H{
+		"deleted_id":     device.ID,
+		"cleaned_remote": cleanedRemote,
+		"cleaned_policy": len(device.Policies),
+	})
 }
 
 func normalizeMAC(raw string) string {

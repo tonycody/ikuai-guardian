@@ -1,22 +1,26 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
 	"github.com/tonycody/ikuai-guardian/backend/internal/ikuai"
+	"github.com/tonycody/ikuai-guardian/backend/internal/scheduler"
 	"gorm.io/gorm"
 )
 
 type RouterHandler struct {
-	db *gorm.DB
+	db     *gorm.DB
+	engine *scheduler.WatchRestEngine
 }
 
-func NewRouterHandler(db *gorm.DB) *RouterHandler {
-	return &RouterHandler{db: db}
+func NewRouterHandler(db *gorm.DB, engine *scheduler.WatchRestEngine) *RouterHandler {
+	return &RouterHandler{db: db, engine: engine}
 }
 
 func (h *RouterHandler) List(c *gin.Context) {
@@ -164,25 +168,106 @@ func (h *RouterHandler) Delete(c *gin.Context) {
 		return
 	}
 
+	force := c.Query("force") == "true"
+
+	var policies []domain.ControlPolicy
+	h.db.Where("router_id = ?", router.ID).Find(&policies)
+
+	var devices []domain.Device
+	h.db.Where("router_id = ?", router.ID).Find(&devices)
+
+	cleanedRemote := 0
+	var cleanupErrs []string
+
+	// 逆向清理：只要该路由器存在配置过的托管规则（或已配置连接信息），先清理爱快路由器上的全部 ig_ 托管规则
+	if router.BaseURL != "" && router.Token != "" && (len(policies) > 0 || len(devices) > 0) {
+		client := ikuai.NewClient(router.BaseURL, router.Token)
+		for _, p := range policies {
+			if p.IkuaiRuleID == "" {
+				continue
+			}
+			var delErr error
+			switch p.PolicyType {
+			case "block", "watch_rest":
+				delErr = client.DeleteMacRule(c.Request.Context(), p.IkuaiRuleID)
+			case "qos":
+				delErr = client.DeleteQoSMacRule(c.Request.Context(), p.IkuaiRuleID)
+			}
+			if delErr != nil {
+				cleanupErrs = append(cleanupErrs, fmt.Sprintf("规则 %s(%s): %v", p.IkuaiTagName, p.IkuaiRuleID, delErr))
+			} else {
+				cleanedRemote++
+			}
+		}
+
+		// 按 ig_ 前缀全量扫尾，确保路由器上不残留任何本项目创建的孤儿规则
+		swept, sweepErr := client.CleanupManagedRules(c.Request.Context(), func(tag string) bool {
+			return true
+		})
+		cleanedRemote += swept
+		if sweepErr != nil {
+			cleanupErrs = append(cleanupErrs, sweepErr.Error())
+		}
+	}
+
+	if len(cleanupErrs) > 0 && !force {
+		Err(c, http.StatusBadGateway, fmt.Sprintf("清理爱快路由器托管规则失败，为防止路由器残留脏规则已中止删除：%s。请恢复路由连通性后重试，或使用强制删除。", strings.Join(cleanupErrs, "; ")))
+		return
+	}
+
+	for _, p := range policies {
+		if h.engine != nil {
+			h.engine.ClearCache(p.ID)
+		}
+	}
+
 	err := h.db.Transaction(func(tx *gorm.DB) error {
+		if len(devices) > 0 {
+			deviceIDs := make([]uint, 0, len(devices))
+			for _, d := range devices {
+				deviceIDs = append(deviceIDs, d.ID)
+			}
+			if err := tx.Where("device_id IN ?", deviceIDs).Delete(&domain.WatchRestState{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("router_id = ?", router.ID).Delete(&domain.ControlPolicy{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("router_id = ?", router.ID).Delete(&domain.Device{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Delete(&router).Error; err != nil {
 			return err
 		}
-		// 若删除的是默认路由，自动将剩余的第一个路由设为默认
 		if router.IsDefault {
 			var next domain.Router
 			if err := tx.Order("id asc").First(&next).Error; err == nil {
-				return tx.Model(&next).Update("is_default", true).Error
+				if err := tx.Model(&next).Update("is_default", true).Error; err != nil {
+					return err
+				}
 			}
 		}
-		return nil
+		return tx.Create(&domain.AuditLog{
+			Username:   "admin",
+			Action:     "router.delete",
+			TargetType: "router",
+			TargetID:   strconv.FormatUint(uint64(router.ID), 10),
+			Detail:     fmt.Sprintf("删除路由器 %s(%s)，级联清理设备 %d 台、策略 %d 条、爱快远端规则 %d 条 (force=%v)", router.Name, router.BaseURL, len(devices), len(policies), cleanedRemote, force),
+			Status:     "success",
+		}).Error
 	})
 	if err != nil {
 		Err(c, http.StatusInternalServerError, "删除路由器失败: "+err.Error())
 		return
 	}
 
-	OK(c, gin.H{"deleted_id": router.ID})
+	OK(c, gin.H{
+		"deleted_id":     router.ID,
+		"cleaned_remote": cleanedRemote,
+		"cleaned_device": len(devices),
+		"cleaned_policy": len(policies),
+	})
 }
 
 func (h *RouterHandler) SetDefault(c *gin.Context) {

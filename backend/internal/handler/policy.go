@@ -332,17 +332,25 @@ func (h *PolicyHandler) Delete(c *gin.Context) {
 		return
 	}
 
+	force := c.Query("force") == "true"
+	var delErr error
+
 	if policy.IkuaiRuleID != "" {
 		var router domain.Router
 		if err := h.db.First(&router, policy.RouterID).Error; err == nil && router.BaseURL != "" && router.Token != "" {
 			client := ikuai.NewClient(router.BaseURL, router.Token)
 			switch policy.PolicyType {
 			case "block", "watch_rest":
-				_ = client.DeleteMacRule(c.Request.Context(), policy.IkuaiRuleID)
+				delErr = client.DeleteMacRule(c.Request.Context(), policy.IkuaiRuleID)
 			case "qos":
-				_ = client.DeleteQoSMacRule(c.Request.Context(), policy.IkuaiRuleID)
+				delErr = client.DeleteQoSMacRule(c.Request.Context(), policy.IkuaiRuleID)
 			}
 		}
+	}
+
+	if delErr != nil && !force {
+		Err(c, http.StatusBadGateway, fmt.Sprintf("删除爱快路由器上的规则 %s(%s) 失败，为防止残留脏规则已中止删除：%v。请恢复路由连通性后重试，或使用强制删除。", policy.IkuaiTagName, policy.IkuaiRuleID, delErr))
+		return
 	}
 
 	if h.engine != nil {

@@ -41,7 +41,7 @@ func main() {
 	healthH := handler.NewHealthHandler(cfg)
 	setupH := handler.NewSetupHandler(db, cfg)
 	authH := handler.NewAuthHandler(db, cfg)
-	routerH := handler.NewRouterHandler(db)
+	routerH := handler.NewRouterHandler(db, watchRestEngine)
 	deviceH := handler.NewDeviceHandler(db, watchRestEngine)
 	policyH := handler.NewPolicyHandler(db, watchRestEngine)
 	holidayH := handler.NewHolidayHandler(db, holidaySyncer, watchRestEngine)

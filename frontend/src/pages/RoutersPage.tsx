@@ -91,14 +91,35 @@ export function RoutersPage({ user }: { user: UserInfo }) {
   }
 
   const handleDelete = async (r: RouterConfig) => {
-    if (!window.confirm(`确定要删除路由器「${r.name}」(${r.base_url}) 吗？`)) return
+    if (
+      !window.confirm(
+        `确定要删除路由器「${r.name}」(${r.base_url}) 吗？\n系统将同步清理该路由器下所有受控设备及其在爱快上配置的全部托管规则。`,
+      )
+    ) {
+      return
+    }
     setMsg(null)
     try {
       await apiRequest(`/routers/${r.id}`, { method: 'DELETE' })
-      setMsg({ type: 'ok', text: `已删除路由器「${r.name}」` })
+      setMsg({ type: 'ok', text: `已删除路由器「${r.name}」并逆向清理了爱快托管规则` })
       await loadRouters()
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : '删除失败' })
+      const errText = err instanceof Error ? err.message : '删除失败'
+      if (
+        window.confirm(
+          `逆向清理爱快规则失败：\n${errText}\n\n是否强制仅删除本地记录？（注意：路由器若随后上线，需手动在爱快后台删除 ig_ 开头的残留规则）`,
+        )
+      ) {
+        try {
+          await apiRequest(`/routers/${r.id}?force=true`, { method: 'DELETE' })
+          setMsg({ type: 'ok', text: `已强制删除本地路由器「${r.name}」记录` })
+          await loadRouters()
+        } catch (err2) {
+          setMsg({ type: 'err', text: err2 instanceof Error ? err2.message : '强制删除失败' })
+        }
+      } else {
+        setMsg({ type: 'err', text: errText })
+      }
     }
   }
 

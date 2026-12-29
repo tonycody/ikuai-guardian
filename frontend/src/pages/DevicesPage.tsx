@@ -308,14 +308,35 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   }
 
   const handleDeleteDevice = async (d: ManagedDevice) => {
-    if (!window.confirm(`确定要移除控制设备「${d.alias}」(${d.mac}) 及其所有规则吗？`)) return
+    if (
+      !window.confirm(
+        `确定要移除控制设备「${d.alias}」(${d.mac}) 吗？\n系统将同步逆向删除该设备在爱快路由器上配置的全部规则。`,
+      )
+    ) {
+      return
+    }
     setMsg(null)
     try {
       await apiRequest(`/devices/${d.id}`, { method: 'DELETE' })
-      setMsg({ type: 'ok', text: `已移除控制设备「${d.alias}」` })
+      setMsg({ type: 'ok', text: `已移除控制设备「${d.alias}」并清理爱快规则` })
       await loadAll()
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : '删除失败' })
+      const errText = err instanceof Error ? err.message : '删除失败'
+      if (
+        window.confirm(
+          `逆向清理爱快规则失败：\n${errText}\n\n是否强制仅删除本地设备与规则记录？`,
+        )
+      ) {
+        try {
+          await apiRequest(`/devices/${d.id}?force=true`, { method: 'DELETE' })
+          setMsg({ type: 'ok', text: `已强制移除本地设备「${d.alias}」` })
+          await loadAll()
+        } catch (err2) {
+          setMsg({ type: 'err', text: err2 instanceof Error ? err2.message : '强制删除失败' })
+        }
+      } else {
+        setMsg({ type: 'err', text: errText })
+      }
     }
   }
 
@@ -417,14 +438,31 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   }
 
   const handleDeletePolicy = async (p: ControlPolicy) => {
-    if (!window.confirm(`确定要删除规则「${p.name}」吗？`)) return
+    if (!window.confirm(`确定要删除规则「${p.name}」吗？系统将同步删除爱快路由器上的对应规则。`)) return
     setMsg(null)
     try {
       await apiRequest(`/devices/${p.device_id}/policies/${p.id}`, { method: 'DELETE' })
-      setMsg({ type: 'ok', text: `已删除规则「${p.name}」` })
+      setMsg({ type: 'ok', text: `已删除规则「${p.name}」并同步清理爱快规则` })
       await loadAll()
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : '删除规则失败' })
+      const errText = err instanceof Error ? err.message : '删除规则失败'
+      if (
+        window.confirm(
+          `逆向删除爱快规则失败：\n${errText}\n\n是否强制仅删除本地规则记录？`,
+        )
+      ) {
+        try {
+          await apiRequest(`/devices/${p.device_id}/policies/${p.id}?force=true`, {
+            method: 'DELETE',
+          })
+          setMsg({ type: 'ok', text: `已强制删除本地规则「${p.name}」` })
+          await loadAll()
+        } catch (err2) {
+          setMsg({ type: 'err', text: err2 instanceof Error ? err2.message : '强制删除失败' })
+        }
+      } else {
+        setMsg({ type: 'err', text: errText })
+      }
     }
   }
 

@@ -278,6 +278,98 @@ func (c *Client) DeleteQoSMacRule(ctx context.Context, ruleID string) error {
 	return err
 }
 
+// RuleRef 表示爱快路由器上一条托管规则的最小索引（用于按 ig_ 前缀逆向扫尾清理）。
+type RuleRef struct {
+	ID      string
+	TagName string
+}
+
+// ListMacRules 查询爱快 MAC 访问控制规则列表。
+func (c *Client) ListMacRules(ctx context.Context, limit int) ([]RuleRef, error) {
+	return c.listRuleRefs(ctx, "/security/mac-rules", limit)
+}
+
+// ListQoSMacRules 查询爱快 MAC QoS 限速规则列表。
+func (c *Client) ListQoSMacRules(ctx context.Context, limit int) ([]RuleRef, error) {
+	return c.listRuleRefs(ctx, "/network/qos/mac", limit)
+}
+
+func (c *Client) listRuleRefs(ctx context.Context, path string, limit int) ([]RuleRef, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	raw, err := c.Get(ctx, path, map[string]string{
+		"page":  "1",
+		"limit": strconv.Itoa(limit),
+	})
+	if err != nil {
+		return nil, err
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		var wrapped struct {
+			Data []map[string]any `json:"data"`
+			List []map[string]any `json:"list"`
+		}
+		if err2 := json.Unmarshal(raw, &wrapped); err2 == nil {
+			if len(wrapped.Data) > 0 {
+				rows = wrapped.Data
+			} else {
+				rows = wrapped.List
+			}
+		}
+	}
+	refs := make([]RuleRef, 0, len(rows))
+	for _, r := range rows {
+		id := toString(r["id"])
+		tag := toString(r["tagname"])
+		if id != "" {
+			refs = append(refs, RuleRef{ID: id, TagName: tag})
+		}
+	}
+	return refs, nil
+}
+
+// CleanupManagedRules 逆向清理爱快路由器上所有满足 matcher 条件的托管规则（仅限 ig_ 前缀，绝不触碰用户自有规则）。
+func (c *Client) CleanupManagedRules(ctx context.Context, matcher func(tagname string) bool) (deleted int, err error) {
+	var errs []string
+
+	macRules, err := c.ListMacRules(ctx, 500)
+	if err != nil {
+		errs = append(errs, "读取 MAC 规则失败: "+err.Error())
+	} else {
+		for _, r := range macRules {
+			if strings.HasPrefix(r.TagName, "ig_") && matcher(r.TagName) {
+				if delErr := c.DeleteMacRule(ctx, r.ID); delErr != nil {
+					errs = append(errs, fmt.Sprintf("删除 MAC 规则 %s(%s) 失败: %v", r.TagName, r.ID, delErr))
+				} else {
+					deleted++
+				}
+			}
+		}
+	}
+
+	qosRules, err := c.ListQoSMacRules(ctx, 500)
+	if err != nil {
+		errs = append(errs, "读取 QoS 规则失败: "+err.Error())
+	} else {
+		for _, r := range qosRules {
+			if strings.HasPrefix(r.TagName, "ig_") && matcher(r.TagName) {
+				if delErr := c.DeleteQoSMacRule(ctx, r.ID); delErr != nil {
+					errs = append(errs, fmt.Sprintf("删除 QoS 规则 %s(%s) 失败: %v", r.TagName, r.ID, delErr))
+				} else {
+					deleted++
+				}
+			}
+		}
+	}
+
+	if len(errs) > 0 {
+		return deleted, fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	return deleted, nil
+}
+
 func extractRowID(raw json.RawMessage) string {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
