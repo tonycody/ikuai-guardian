@@ -1,6 +1,13 @@
 import { FormEvent, useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
-import { apiRequest, setToken, UserInfo } from '../lib/api'
+import {
+  apiRequest,
+  clearRememberedCreds,
+  loadRememberedCreds,
+  saveRememberedCreds,
+  setToken,
+  UserInfo,
+} from '../lib/api'
 
 interface LoginPageProps {
   defaultUsername: string
@@ -8,8 +15,10 @@ interface LoginPageProps {
 }
 
 export function LoginPage({ defaultUsername, onLoginSuccess }: LoginPageProps) {
-  const [username, setUsername] = useState(defaultUsername)
-  const [password, setPassword] = useState('')
+  const saved = loadRememberedCreds()
+  const [username, setUsername] = useState(saved?.username || defaultUsername)
+  const [password, setPassword] = useState(saved?.password || '')
+  const [rememberMe, setRememberMe] = useState(true)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -20,9 +29,14 @@ export function LoginPage({ defaultUsername, onLoginSuccess }: LoginPageProps) {
     try {
       const data = await apiRequest<{ token: string; user: UserInfo }>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, remember_me: rememberMe }),
       })
-      setToken(data.token)
+      setToken(data.token, rememberMe)
+      if (rememberMe) {
+        saveRememberedCreds(username, password)
+      } else {
+        clearRememberedCreds()
+      }
       onLoginSuccess(data.user)
     } catch (err) {
       setError(err instanceof Error ? err.message : '登录失败')
@@ -51,6 +65,8 @@ export function LoginPage({ defaultUsername, onLoginSuccess }: LoginPageProps) {
             <label className="block text-sm font-medium text-slate-700 mb-1">用户名</label>
             <input
               type="text"
+              name="username"
+              autoComplete="username"
               required
               autoFocus
               value={username}
@@ -62,12 +78,24 @@ export function LoginPage({ defaultUsername, onLoginSuccess }: LoginPageProps) {
             <label className="block text-sm font-medium text-slate-700 mb-1">密码</label>
             <input
               type="password"
+              name="password"
+              autoComplete="current-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
+
+          <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+            />
+            记住密码（30 天内免重复登录）
+          </label>
 
           <button
             type="submit"

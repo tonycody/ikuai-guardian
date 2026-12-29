@@ -23,8 +23,9 @@ func NewAuthHandler(db *gorm.DB, cfg *config.Config) *AuthHandler {
 }
 
 type loginRequest struct {
-	Username string `json:"username" binding:"required"`
-	Password string `json:"password" binding:"required"`
+	Username   string `json:"username" binding:"required"`
+	Password   string `json:"password" binding:"required"`
+	RememberMe bool   `json:"remember_me"`
 }
 
 func (h *AuthHandler) Login(c *gin.Context) {
@@ -68,7 +69,11 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	token, err := middleware.GenerateToken(h.cfg.SecretKey, user.ID, user.Username, user.Role, 24*time.Hour)
+	ttl := 24 * time.Hour
+	if req.RememberMe {
+		ttl = 30 * 24 * time.Hour
+	}
+	token, err := middleware.GenerateToken(h.cfg.SecretKey, user.ID, user.Username, user.Role, ttl)
 	if err != nil {
 		Err(c, http.StatusInternalServerError, "签发令牌失败")
 		return

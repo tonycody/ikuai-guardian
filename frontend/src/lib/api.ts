@@ -1,15 +1,58 @@
 const TOKEN_KEY = 'ig_access_token'
+const SAVED_CREDS_KEY = 'ig_saved_creds'
 
 export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY)
+  return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY)
 }
 
-export function setToken(token: string) {
-  localStorage.setItem(TOKEN_KEY, token)
+export function setToken(token: string, persist = true) {
+  if (persist) {
+    localStorage.setItem(TOKEN_KEY, token)
+    sessionStorage.removeItem(TOKEN_KEY)
+  } else {
+    sessionStorage.setItem(TOKEN_KEY, token)
+    localStorage.removeItem(TOKEN_KEY)
+  }
 }
 
 export function clearToken() {
   localStorage.removeItem(TOKEN_KEY)
+  sessionStorage.removeItem(TOKEN_KEY)
+}
+
+export function saveRememberedCreds(username: string, password: string) {
+  try {
+    const encoded = btoa(unescape(encodeURIComponent(JSON.stringify({ u: username, p: password }))))
+    localStorage.setItem(SAVED_CREDS_KEY, encoded)
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadRememberedCreds(): { username: string; password: string } | null {
+  try {
+    const raw = localStorage.getItem(SAVED_CREDS_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(decodeURIComponent(escape(atob(raw)))) as { u?: string; p?: string }
+    if (parsed.u) {
+      return { username: parsed.u, password: parsed.p || '' }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function clearRememberedCreds() {
+  localStorage.removeItem(SAVED_CREDS_KEY)
+}
+
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
 }
 
 export interface ApiResponse<T> {
@@ -33,7 +76,7 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     if (resp.status === 401) {
       clearToken()
     }
-    throw new Error(payload?.message || `请求失败 (HTTP ${resp.status})`)
+    throw new ApiError(payload?.message || `请求失败 (HTTP ${resp.status})`, resp.status)
   }
   return payload.data
 }
