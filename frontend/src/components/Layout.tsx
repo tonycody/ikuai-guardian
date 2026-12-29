@@ -21,13 +21,16 @@ interface LayoutProps {
   children: ReactNode
 }
 
-const navItems = [
+const primaryNavItems = [
   { to: '/', label: '概览仪表盘', icon: LayoutDashboard },
-  { to: '/routers', label: '路由器管理', icon: Router },
   { to: '/devices', label: '设备管理', icon: Laptop },
   { to: '/profiles', label: '家庭成员', icon: Users },
   { to: '/schedules', label: '时间周期与策略', icon: Clock },
   { to: '/audit-logs', label: '审计日志', icon: FileText },
+]
+
+const systemNavItems = [
+  { to: '/routers', label: '路由器管理', icon: Router },
   { to: '/settings', label: '系统设置', icon: Settings },
 ]
 
@@ -49,24 +52,48 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
           <ShieldCheck className="w-6 h-6 text-emerald-400" />
           <span className="font-semibold text-base tracking-tight">爱快守护</span>
         </div>
-        <nav className="flex-1 p-3 space-y-1">
-          {navItems.map(({ to, label, icon: Icon }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === '/'}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                  isActive
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`
-              }
-            >
-              <Icon className="w-4 h-4" />
-              {label}
-            </NavLink>
-          ))}
+        <nav className="flex-1 p-3 flex flex-col justify-between">
+          <div className="space-y-1">
+            {primaryNavItems.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={to === '/'}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`
+                }
+              >
+                <Icon className="w-4 h-4" />
+                {label}
+              </NavLink>
+            ))}
+          </div>
+
+          <div className="pt-3 mt-3 border-t border-slate-800 space-y-1">
+            <p className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+              基础设施与设置
+            </p>
+            {systemNavItems.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`
+                }
+              >
+                <Icon className="w-4 h-4" />
+                {label}
+              </NavLink>
+            ))}
+          </div>
         </nav>
         <div className="p-4 border-t border-slate-800 flex items-center justify-between">
           <div className="min-w-0">
@@ -102,7 +129,7 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
         {/* Mobile Drawer */}
         {mobileOpen && (
           <div className="md:hidden bg-slate-900 text-slate-100 px-3 pb-3 space-y-1">
-            {navItems.map(({ to, label, icon: Icon }) => (
+            {[...primaryNavItems, ...systemNavItems].map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}
                 to={to}
