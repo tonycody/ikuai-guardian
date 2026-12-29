@@ -1,0 +1,24 @@
+services:
+  ikuai-guardian:
+    image: ghcr.io/${GHCR_OWNER:-tonycody}/ikuai-guardian:${IMAGE_TAG:-latest}
+    container_name: ikuai-guardian
+    restart: unless-stopped
+    ports:
+      - "${IG_HOST_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      IG_ADDR: ":8080"
+      IG_DB_DRIVER: ${IG_DB_DRIVER:-sqlite}
+      IG_DB_DSN: ${IG_DB_DSN:-/app/data/ikuai-guardian.db}
+      IG_DEFAULT_ADMIN_USER: ${IG_DEFAULT_ADMIN_USER:-admin}
+      IG_SECRET_KEY: ${IG_SECRET_KEY:-change-me-to-a-strong-32-byte-secret-key}
+      IG_LOG_LEVEL: ${IG_LOG_LEVEL:-info}
+    volumes:
+      - ./data:/app/data
+    # 若部署在软路由/旁路由且需直连局域网，可按需改用 network_mode: host 并注释上方 ports
+    networks:
+      - ikuai-guardian-net
+
+networks:
+  ikuai-guardian-net:
+    driver: bridge

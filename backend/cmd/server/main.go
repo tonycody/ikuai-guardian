@@ -1,0 +1,115 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/tonycody/ikuai-guardian/backend/internal/config"
+	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
+	"github.com/tonycody/ikuai-guardian/backend/internal/handler"
+	"github.com/tonycody/ikuai-guardian/backend/internal/middleware"
+	"github.com/tonycody/ikuai-guardian/backend/internal/repository"
+	"github.com/tonycody/ikuai-guardian/backend/web"
+)
+
+var version = "0.1.0"
+
+func main() {
+	cfg := config.Load(version)
+	if cfg.LogLevel != "debug" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
+	db, err := repository.Open(cfg)
+	if err != nil {
+		log.Fatalf("init database failed: %v", err)
+	}
+
+	r := gin.New()
+	r.Use(gin.Logger(), gin.Recovery())
+
+	healthH := handler.NewHealthHandler(cfg)
+	setupH := handler.NewSetupHandler(db, cfg)
+	authH := handler.NewAuthHandler(db, cfg)
+	routerH := handler.NewRouterHandler(db)
+	deviceH := handler.NewDeviceHandler(db)
+	policyH := handler.NewPolicyHandler(db)
+
+	api := r.Group("/api/v1")
+	{
+		api.GET("/health", healthH.Check)
+		api.GET("/setup/status", setupH.Status)
+		api.POST("/setup/init", setupH.Init)
+		api.POST("/auth/login", authH.Login)
+
+		protected := api.Group("")
+		protected.Use(middleware.AuthRequired(cfg.SecretKey))
+		{
+			protected.GET("/auth/me", authH.Me)
+			protected.POST("/auth/logout", authH.Logout)
+
+			// 路由 + 设备维度：受控设备与规则管理
+			protected.GET("/devices", deviceH.List)
+			protected.GET("/devices/:id/policies", policyH.ListByDevice)
+
+			operator := protected.Group("")
+			operator.Use(middleware.RequireRoles(domain.RoleSuperAdmin, domain.RoleParent))
+			{
+				operator.GET("/routers/:id/discover-clients", deviceH.DiscoverClients)
+				operator.POST("/devices", deviceH.Create)
+				operator.PUT("/devices/:id", deviceH.Update)
+				operator.DELETE("/devices/:id", deviceH.Delete)
+
+				operator.POST("/devices/:id/policies", policyH.CreateForDevice)
+				operator.PATCH("/devices/:id/policies/:policyId/toggle", policyH.Toggle)
+				operator.POST("/devices/:id/policies/:policyId/sync", policyH.Sync)
+				operator.DELETE("/devices/:id/policies/:policyId", policyH.Delete)
+			}
+
+			// 多路由器管理（仅超管可增删改与测试）
+			protected.GET("/routers", routerH.List)
+			admin := protected.Group("")
+			admin.Use(middleware.RequireRoles(domain.RoleSuperAdmin))
+			{
+				admin.POST("/routers", routerH.Create)
+				admin.PUT("/routers/:id", routerH.Update)
+				admin.DELETE("/routers/:id", routerH.Delete)
+				admin.POST("/routers/:id/default", routerH.SetDefault)
+				admin.POST("/routers/:id/test", routerH.TestConnection)
+			}
+		}
+	}
+
+	// 内嵌前端 SPA 静态资源托管
+	web.RegisterSPA(r)
+
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		log.Printf("ikuai-guardian (%s) listening on %s", cfg.Version, cfg.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server error: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("shutting down ikuai-guardian...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("graceful shutdown error: %v", err)
+	}
+}

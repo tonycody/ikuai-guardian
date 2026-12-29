@@ -1,0 +1,8 @@
+# 本地构建调试用 Compose 配置
+# 用法: docker compose -f docker-compose.yml -f deploy/docker-compose.local.yml up --build -d
+services:
+  ikuai-guardian:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: ikuai-guardian:local

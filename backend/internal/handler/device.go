@@ -1,0 +1,263 @@
+package handler
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
+	"github.com/tonycody/ikuai-guardian/backend/internal/ikuai"
+	"gorm.io/gorm"
+)
+
+type DeviceHandler struct {
+	db *gorm.DB
+}
+
+func NewDeviceHandler(db *gorm.DB) *DeviceHandler {
+	return &DeviceHandler{db: db}
+}
+
+type discoveredClientItem struct {
+	ikuai.DiscoveredClient
+	AlreadyManaged bool `json:"already_managed"`
+}
+
+// DiscoverClients 从指定爱快 4.0 路由器实时拉取在线/离线终端列表，供选择创建控制设备。
+func (h *DeviceHandler) DiscoverClients(c *gin.Context) {
+	var router domain.Router
+	if err := h.db.First(&router, c.Param("id")).Error; err != nil {
+		Err(c, http.StatusNotFound, "路由器不存在")
+		return
+	}
+	if router.BaseURL == "" || router.Token == "" {
+		Err(c, http.StatusBadRequest, "该路由器尚未配置主机地址或 API 令牌")
+		return
+	}
+
+	client := ikuai.NewClient(router.BaseURL, router.Token)
+	rawClients, err := client.ListClients(c.Request.Context(), 300)
+	if err != nil {
+		Err(c, http.StatusBadGateway, "从爱快路由器拉取设备列表失败: "+err.Error())
+		return
+	}
+
+	var existing []domain.Device
+	h.db.Where("router_id = ?", router.ID).Find(&existing)
+	managedSet := make(map[string]struct{}, len(existing))
+	for _, d := range existing {
+		managedSet[strings.ToUpper(d.MAC)] = struct{}{}
+	}
+
+	items := make([]discoveredClientItem, 0, len(rawClients))
+	for _, cl := range rawClients {
+		_, managed := managedSet[strings.ToUpper(cl.MAC)]
+		items = append(items, discoveredClientItem{
+			DiscoveredClient: cl,
+			AlreadyManaged:   managed,
+		})
+	}
+
+	OK(c, gin.H{
+		"router_id":   router.ID,
+		"router_name": router.Name,
+		"clients":     items,
+	})
+}
+
+// List 查询受控设备列表（支持按 router_id 筛选，返回路由名称与关联规则列表）。
+func (h *DeviceHandler) List(c *gin.Context) {
+	query := h.db.Model(&domain.Device{}).Preload("Policies", func(db *gorm.DB) *gorm.DB {
+		return db.Order("id desc")
+	})
+
+	if rid := strings.TrimSpace(c.Query("router_id")); rid != "" {
+		query = query.Where("router_id = ?", rid)
+	}
+
+	var devices []domain.Device
+	if err := query.Order("router_id asc, id desc").Find(&devices).Error; err != nil {
+		Err(c, http.StatusInternalServerError, "查询受控设备失败")
+		return
+	}
+
+	// 补充路由名称
+	var routers []domain.Router
+	h.db.Find(&routers)
+	routerMap := make(map[uint]string, len(routers))
+	for _, r := range routers {
+		routerMap[r.ID] = r.Name
+	}
+	for i := range devices {
+		devices[i].RouterName = routerMap[devices[i].RouterID]
+	}
+
+	OK(c, devices)
+}
+
+type createDeviceRequest struct {
+	RouterID    uint   `json:"router_id" binding:"required"`
+	MAC         string `json:"mac" binding:"required"`
+	Alias       string `json:"alias"`
+	Hostname    string `json:"hostname"`
+	LastIP      string `json:"last_ip"`
+	DeviceType  string `json:"device_type"`
+	IsProtected bool   `json:"is_protected"`
+	IsOnline    bool   `json:"is_online"`
+}
+
+func (h *DeviceHandler) Create(c *gin.Context) {
+	var req createDeviceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Err(c, http.StatusBadRequest, "请选择路由器并填写设备 MAC 地址")
+		return
+	}
+
+	var router domain.Router
+	if err := h.db.First(&router, req.RouterID).Error; err != nil {
+		Err(c, http.StatusNotFound, "所选路由器不存在")
+		return
+	}
+
+	mac := normalizeMAC(req.MAC)
+	if mac == "" {
+		Err(c, http.StatusBadRequest, "MAC 地址格式不正确（示例：AA:BB:CC:DD:EE:FF）")
+		return
+	}
+
+	var existCount int64
+	h.db.Model(&domain.Device{}).Where("router_id = ? AND mac = ?", router.ID, mac).Count(&existCount)
+	if existCount > 0 {
+		Err(c, http.StatusConflict, "该路由器下已存在此 MAC 的控制设备")
+		return
+	}
+
+	alias := strings.TrimSpace(req.Alias)
+	if alias == "" {
+		if strings.TrimSpace(req.Hostname) != "" {
+			alias = strings.TrimSpace(req.Hostname)
+		} else {
+			alias = mac
+		}
+	}
+	devType := strings.TrimSpace(req.DeviceType)
+	if devType == "" {
+		devType = "other"
+	}
+
+	now := time.Now()
+	device := domain.Device{
+		RouterID:    router.ID,
+		MAC:         mac,
+		Alias:       alias,
+		Hostname:    strings.TrimSpace(req.Hostname),
+		LastIP:      strings.TrimSpace(req.LastIP),
+		DeviceType:  devType,
+		IsProtected: req.IsProtected,
+		IsOnline:    req.IsOnline,
+		LastSeenAt:  &now,
+	}
+
+	if err := h.db.Create(&device).Error; err != nil {
+		Err(c, http.StatusInternalServerError, "创建控制设备失败: "+err.Error())
+		return
+	}
+	device.RouterName = router.Name
+	device.Policies = []domain.ControlPolicy{}
+	OK(c, device)
+}
+
+type updateDeviceRequest struct {
+	Alias       string `json:"alias"`
+	DeviceType  string `json:"device_type"`
+	IsProtected *bool  `json:"is_protected"`
+}
+
+func (h *DeviceHandler) Update(c *gin.Context) {
+	var device domain.Device
+	if err := h.db.First(&device, c.Param("id")).Error; err != nil {
+		Err(c, http.StatusNotFound, "控制设备不存在")
+		return
+	}
+
+	var req updateDeviceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Err(c, http.StatusBadRequest, "参数格式错误")
+		return
+	}
+
+	if alias := strings.TrimSpace(req.Alias); alias != "" {
+		device.Alias = alias
+	}
+	if devType := strings.TrimSpace(req.DeviceType); devType != "" {
+		device.DeviceType = devType
+	}
+	if req.IsProtected != nil {
+		device.IsProtected = *req.IsProtected
+	}
+
+	if err := h.db.Save(&device).Error; err != nil {
+		Err(c, http.StatusInternalServerError, "更新设备信息失败")
+		return
+	}
+	OK(c, device)
+}
+
+func (h *DeviceHandler) Delete(c *gin.Context) {
+	var device domain.Device
+	if err := h.db.Preload("Policies").First(&device, c.Param("id")).Error; err != nil {
+		Err(c, http.StatusNotFound, "控制设备不存在")
+		return
+	}
+
+	// 尽力清理已同步到爱快 4.0 路由器上的托管规则
+	var router domain.Router
+	if err := h.db.First(&router, device.RouterID).Error; err == nil && router.BaseURL != "" && router.Token != "" {
+		client := ikuai.NewClient(router.BaseURL, router.Token)
+		for _, p := range device.Policies {
+			if p.IkuaiRuleID == "" {
+				continue
+			}
+			switch p.PolicyType {
+			case "block":
+				_ = client.DeleteMacRule(c.Request.Context(), p.IkuaiRuleID)
+			case "qos":
+				_ = client.DeleteQoSMacRule(c.Request.Context(), p.IkuaiRuleID)
+			}
+		}
+	}
+
+	err := h.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("device_id = ?", device.ID).Delete(&domain.ControlPolicy{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&device).Error
+	})
+	if err != nil {
+		Err(c, http.StatusInternalServerError, "删除控制设备失败: "+err.Error())
+		return
+	}
+
+	OK(c, gin.H{"deleted_id": device.ID})
+}
+
+func normalizeMAC(raw string) string {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	s = strings.ReplaceAll(s, "-", ":")
+	parts := strings.Split(s, ":")
+	if len(parts) != 6 {
+		return ""
+	}
+	for _, p := range parts {
+		if len(p) != 2 {
+			return ""
+		}
+		for _, ch := range p {
+			if !((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'F')) {
+				return ""
+			}
+		}
+	}
+	return strings.Join(parts, ":")
+}
