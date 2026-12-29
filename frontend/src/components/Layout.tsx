@@ -14,6 +14,7 @@ import {
   Sun,
   Moon,
   Monitor,
+  UserCircle2,
 } from 'lucide-react'
 import { clearToken, UserInfo } from '../lib/api'
 import { applyTheme, getStoredTheme, ThemeMode } from '../lib/theme'
@@ -56,7 +57,7 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
     <div className="min-h-screen flex bg-slate-50">
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:flex-col w-60 bg-slate-900 text-slate-100 shrink-0">
-        <div className="h-16 flex items-center gap-2.5 px-5 border-b border-slate-800">
+        <div className="h-14 flex items-center gap-2.5 px-5 border-b border-slate-800">
           <ShieldCheck className="w-6 h-6 text-emerald-400" />
           <span className="font-semibold text-base tracking-tight">爱快守护</span>
         </div>
@@ -103,65 +104,83 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
             ))}
           </div>
         </nav>
-        <div className="p-3 border-t border-slate-800 space-y-3">
-          {/* Theme Switcher */}
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-800/90 text-[11px]">
-            {[
-              { mode: 'light' as ThemeMode, label: '浅色', icon: Sun },
-              { mode: 'dark' as ThemeMode, label: '深色', icon: Moon },
-              { mode: 'system' as ThemeMode, label: '系统', icon: Monitor },
-            ].map(({ mode, label, icon: Icon }) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => handleThemeChange(mode)}
-                className={`flex items-center justify-center gap-1 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
-                  theme === mode
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="px-1 flex items-center justify-between">
-            <div className="min-w-0">
-              <p className="text-sm font-medium truncate">{user.username}</p>
-              <p className="text-xs text-slate-400">{user.role}</p>
-            </div>
-            <button
-              onClick={handleLogout}
-              title="退出登录"
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
       </aside>
 
       {/* Main Container */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Mobile Header */}
-        <header className="md:hidden h-14 bg-slate-900 text-white flex items-center justify-between px-4">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-emerald-400" />
-            <span className="font-semibold">爱快守护</span>
+        {/* Unified Top Header Bar (Desktop & Mobile) */}
+        <header className="h-14 bg-white border-b border-slate-200 px-4 md:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => setMobileOpen(!mobileOpen)}
+              className="md:hidden p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
+              aria-label="切换菜单"
+            >
+              {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+            <div className="flex md:hidden items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-emerald-600" />
+              <span className="font-semibold text-sm text-slate-900">爱快守护</span>
+            </div>
+            <span className="hidden md:inline text-xs text-slate-400">
+              爱快 4.0 家庭网络与设备管控中心
+            </span>
           </div>
-          <button
-            onClick={() => setMobileOpen(!mobileOpen)}
-            className="p-1.5 rounded-md hover:bg-slate-800"
-          >
-            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
+
+          {/* Right Controls: Theme Switcher + User Info + Logout */}
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <div
+              className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs"
+              role="group"
+              aria-label="主题切换"
+            >
+              {[
+                { mode: 'light' as ThemeMode, label: '浅色', icon: Sun },
+                { mode: 'dark' as ThemeMode, label: '深色', icon: Moon },
+                { mode: 'system' as ThemeMode, label: '系统', icon: Monitor },
+              ].map(({ mode, label, icon: Icon }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  title={label}
+                  onClick={() => handleThemeChange(mode)}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                    theme === mode
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="h-5 w-px bg-slate-200 hidden sm:block" />
+
+            <div className="flex items-center gap-2 text-sm">
+              <UserCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+              <div className="hidden sm:flex items-center gap-1.5">
+                <span className="font-medium text-slate-800">{user.username}</span>
+                <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-500">
+                  {user.role}
+                </span>
+              </div>
+              <button
+                onClick={handleLogout}
+                title="退出登录"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">退出</span>
+              </button>
+            </div>
+          </div>
         </header>
 
         {/* Mobile Drawer */}
         {mobileOpen && (
-          <div className="md:hidden bg-slate-900 text-slate-100 px-3 pb-3 space-y-1">
+          <div className="md:hidden bg-slate-900 text-slate-100 px-3 py-3 space-y-1">
             {[...primaryNavItems, ...systemNavItems].map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}
@@ -178,32 +197,6 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
                 {label}
               </NavLink>
             ))}
-            <div className="pt-2 flex items-center gap-1.5">
-              {[
-                { mode: 'light' as ThemeMode, label: '浅色', icon: Sun },
-                { mode: 'dark' as ThemeMode, label: '深色', icon: Moon },
-                { mode: 'system' as ThemeMode, label: '跟随系统', icon: Monitor },
-              ].map(({ mode, label, icon: Icon }) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => handleThemeChange(mode)}
-                  className={`flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-medium ${
-                    theme === mode ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  {label}
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={handleLogout}
-              className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-rose-300 hover:bg-slate-800"
-            >
-              <LogOut className="w-4 h-4" />
-              退出登录 ({user.username})
-            </button>
           </div>
         )}
 
