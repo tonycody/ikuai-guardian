@@ -140,12 +140,12 @@ func TestWatchRest_ResetWhenOffReachesRestDuration(t *testing.T) {
 }
 
 func TestWatchRest_DateScopesAndCustomRange(t *testing.T) {
-	// 1. 仅工作日 18:00~20:00
+	// 1. 仅勾选工作日 18:00~20:00
 	workdayCfg := domain.WatchRestConfig{
-		DateScope: "workday",
-		AllDay:    false,
-		StartTime: "18:00",
-		EndTime:   "20:00",
+		ApplyWorkday: true,
+		AllDay:       false,
+		StartTime:    "18:00",
+		EndTime:      "20:00",
 	}
 	wedEvening := time.Date(2026, 12, 30, 19, 0, 0, 0, time.Local)
 	satEvening := time.Date(2026, 12, 26, 19, 0, 0, 0, time.Local)
@@ -153,33 +153,39 @@ func TestWatchRest_DateScopesAndCustomRange(t *testing.T) {
 		t.Fatal("expected workday 19:00 allowed")
 	}
 	if IsInAllowedWindow(satEvening, workdayCfg, true) {
-		t.Fatal("expected holiday blocked when date_scope=workday")
+		t.Fatal("expected holiday blocked when only apply_workday=true")
 	}
 
-	// 2. 每天（工作日 + 节假日）07:00~21:00
-	allCfg := domain.WatchRestConfig{
-		DateScope: "all",
-		AllDay:    false,
-		StartTime: "07:00",
-		EndTime:   "21:00",
+	// 2. 同时勾选工作日 + 节假日 07:00~21:00
+	bothCfg := domain.WatchRestConfig{
+		ApplyWorkday: true,
+		ApplyHoliday: true,
+		AllDay:       false,
+		StartTime:    "07:00",
+		EndTime:      "21:00",
 	}
-	if !IsInAllowedWindow(wedEvening, allCfg, false) || !IsInAllowedWindow(satEvening, allCfg, true) {
-		t.Fatal("expected both workday and holiday allowed when date_scope=all")
+	if !IsInAllowedWindow(wedEvening, bothCfg, false) || !IsInAllowedWindow(satEvening, bothCfg, true) {
+		t.Fatal("expected both workday and holiday allowed")
 	}
 
-	// 3. 自定义日期区间 2026-07-01 ~ 2026-08-31 全天可用
-	rangeCfg := domain.WatchRestConfig{
-		DateScope: "custom_range",
-		DateStart: "2026-07-01",
-		DateEnd:   "2026-08-31",
-		AllDay:    true,
+	// 3. 勾选节假日 + 暑假自定义日期区间（2026-07-01 ~ 2026-08-31）
+	comboCfg := domain.WatchRestConfig{
+		ApplyHoliday:     true,
+		ApplyCustomRange: true,
+		DateStart:        "2026-07-01",
+		DateEnd:          "2026-08-31",
+		AllDay:           true,
 	}
-	inRange := time.Date(2026, 7, 15, 10, 0, 0, 0, time.Local)
-	outRange := time.Date(2026, 9, 1, 10, 0, 0, 0, time.Local)
-	if !IsInAllowedWindow(inRange, rangeCfg, false) {
-		t.Fatal("expected 2026-07-15 allowed in custom_range")
+	summerWorkday := time.Date(2026, 7, 15, 10, 0, 0, 0, time.Local)
+	autumnWorkday := time.Date(2026, 9, 1, 10, 0, 0, 0, time.Local)
+	autumnWeekend := time.Date(2026, 9, 5, 10, 0, 0, 0, time.Local)
+	if !IsInAllowedWindow(summerWorkday, comboCfg, false) {
+		t.Fatal("expected summer workday allowed by custom_range")
 	}
-	if IsInAllowedWindow(outRange, rangeCfg, false) {
-		t.Fatal("expected 2026-09-01 blocked outside custom_range")
+	if IsInAllowedWindow(autumnWorkday, comboCfg, false) {
+		t.Fatal("expected autumn workday blocked")
+	}
+	if !IsInAllowedWindow(autumnWeekend, comboCfg, true) {
+		t.Fatal("expected autumn weekend allowed by apply_holiday")
 	}
 }

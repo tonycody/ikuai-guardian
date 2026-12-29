@@ -76,10 +76,12 @@ type HolidayOverride struct {
 
 // WatchRestConfig 观影/使用-休息循环策略配置（存于 ControlPolicy.ExtraConfig JSON 中）。
 type WatchRestConfig struct {
-	// 适用日期范围: holiday（仅节假日）| workday（仅工作日）| all（每天）| custom_range（自定义日期区间）
-	DateScope string `json:"date_scope,omitempty"`
-	DateStart string `json:"date_start,omitempty"` // YYYY-MM-DD (custom_range 必填)
-	DateEnd   string `json:"date_end,omitempty"`   // YYYY-MM-DD (custom_range 必填)
+	// 适用日期勾选（三项可自由单选或多选，满足任一勾选项即视为适用日期）
+	ApplyWorkday     bool   `json:"apply_workday"`
+	ApplyHoliday     bool   `json:"apply_holiday"`
+	ApplyCustomRange bool   `json:"apply_custom_range"`
+	DateStart        string `json:"date_start,omitempty"` // YYYY-MM-DD (apply_custom_range 勾选时必填)
+	DateEnd          string `json:"date_end,omitempty"`   // YYYY-MM-DD (apply_custom_range 勾选时必填)
 	// 允许时段设置
 	AllDay    bool   `json:"all_day"`
 	StartTime string `json:"start_time,omitempty"` // 如 "07:00"
@@ -89,6 +91,7 @@ type WatchRestConfig struct {
 	RestDurationMin     int `json:"rest_duration_min"`     // 强制休息分钟数（如 15），同时作为关机清零阈值
 	ActiveThresholdKBps int `json:"active_threshold_kbps"` // 判定正在观看的实时速率阈值（KB/s，0 表示只要在线即算观看）
 	// 旧版兼容字段
+	DateScope     string `json:"date_scope,omitempty"`
 	BlockWorkdays bool   `json:"block_workdays,omitempty"`
 	HolidayAllDay bool   `json:"holiday_all_day,omitempty"`
 	HolidayStart  string `json:"holiday_start,omitempty"`

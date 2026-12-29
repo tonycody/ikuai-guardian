@@ -86,23 +86,19 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 		if cfg.WatchLimitMin > 0 && cfg.RestDurationMin <= 0 {
 			cfg.RestDurationMin = 15
 		}
-		if cfg.DateScope == "" {
-			cfg.DateScope = "holiday"
+		if !cfg.ApplyWorkday && !cfg.ApplyHoliday && !cfg.ApplyCustomRange {
+			Err(c, http.StatusBadRequest, "请至少勾选「工作日」、「节假日」或「自定义日期区间」中的一项")
+			return
 		}
-		switch cfg.DateScope {
-		case "holiday", "workday", "all":
-		case "custom_range":
+		if cfg.ApplyCustomRange {
 			if strings.TrimSpace(cfg.DateStart) == "" || strings.TrimSpace(cfg.DateEnd) == "" {
-				Err(c, http.StatusBadRequest, "自定义日期区间需填写开始日期和结束日期")
+				Err(c, http.StatusBadRequest, "勾选自定义日期区间后需填写开始日期和结束日期")
 				return
 			}
 			if cfg.DateStart > cfg.DateEnd {
 				Err(c, http.StatusBadRequest, "开始日期不能晚于结束日期")
 				return
 			}
-		default:
-			Err(c, http.StatusBadRequest, "不支持的适用日期范围")
-			return
 		}
 		if !cfg.AllDay {
 			if strings.TrimSpace(cfg.StartTime) == "" {

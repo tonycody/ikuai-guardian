@@ -26,14 +26,27 @@ func IsHoliday(now time.Time, overrides map[string]string) bool {
 
 // normalizeWatchRestConfig 规范化配置并向后兼容旧字段。
 func normalizeWatchRestConfig(cfg domain.WatchRestConfig) domain.WatchRestConfig {
-	if cfg.DateScope == "" {
-		if cfg.BlockWorkdays {
-			cfg.DateScope = "holiday"
-		} else {
-			cfg.DateScope = "all"
-		}
-		if cfg.HolidayAllDay {
-			cfg.AllDay = true
+	if !cfg.ApplyWorkday && !cfg.ApplyHoliday && !cfg.ApplyCustomRange {
+		switch cfg.DateScope {
+		case "holiday":
+			cfg.ApplyHoliday = true
+		case "workday":
+			cfg.ApplyWorkday = true
+		case "custom_range":
+			cfg.ApplyCustomRange = true
+		case "all":
+			cfg.ApplyWorkday = true
+			cfg.ApplyHoliday = true
+		default:
+			if cfg.BlockWorkdays {
+				cfg.ApplyHoliday = true
+			} else {
+				cfg.ApplyWorkday = true
+				cfg.ApplyHoliday = true
+			}
+			if cfg.HolidayAllDay {
+				cfg.AllDay = true
+			}
 		}
 	}
 	if cfg.StartTime == "" && cfg.HolidayStart != "" {
@@ -45,26 +58,24 @@ func normalizeWatchRestConfig(cfg domain.WatchRestConfig) domain.WatchRestConfig
 	return cfg
 }
 
-// isDateAllowed 判断某一天是否在规则的适用日期范围内。
+// isDateAllowed 判断某一天是否命中已勾选的适用日期（工作日 / 节假日 / 自定义日期区间）。
 func isDateAllowed(day time.Time, cfg domain.WatchRestConfig, isHoliday bool) bool {
 	cfg = normalizeWatchRestConfig(cfg)
-	switch cfg.DateScope {
-	case "holiday":
-		return isHoliday
-	case "workday":
-		return !isHoliday
-	case "custom_range":
-		d := day.Format("2006-01-02")
-		if cfg.DateStart != "" && d < cfg.DateStart {
-			return false
-		}
-		if cfg.DateEnd != "" && d > cfg.DateEnd {
-			return false
-		}
-		return true
-	default: // "all"（工作日 + 节假日都有效）
+	if !isHoliday && cfg.ApplyWorkday {
 		return true
 	}
+	if isHoliday && cfg.ApplyHoliday {
+		return true
+	}
+	if cfg.ApplyCustomRange {
+		d := day.Format("2006-01-02")
+		afterStart := cfg.DateStart == "" || d >= cfg.DateStart
+		beforeEnd := cfg.DateEnd == "" || d <= cfg.DateEnd
+		if afterStart && beforeEnd {
+			return true
+		}
+	}
+	return false
 }
 
 // IsInAllowedWindow 判断当前时刻是否处于允许使用的日期与时间窗口内。
