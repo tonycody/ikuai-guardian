@@ -183,7 +183,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [wrAllDay, setWrAllDay] = useState(false)
   const [wrStartTime, setWrStartTime] = useState('07:00')
   const [wrEndTime, setWrEndTime] = useState('21:00')
-  const [cycleEnabled, setCycleEnabled] = useState(true)
+  const [cycleEnabled, setCycleEnabled] = useState(false)
   const [watchLimitMin, setWatchLimitMin] = useState(40)
   const [restDurationMin, setRestDurationMin] = useState(15)
   const [activeThresholdKBps, setActiveThresholdKBps] = useState(50)
@@ -1273,7 +1273,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     )}
                   </div>
 
-                  {/* 3. 使用计时循环（可选开关） */}
+                  {/* 3. 使用计时循环（默认关闭，按需开启） */}
                   <div className="space-y-2.5 pt-2 border-t border-slate-200/70">
                     <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer select-none">
                       <input
@@ -1282,7 +1282,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                         onChange={(e) => setCycleEnabled(e.target.checked)}
                         className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                       />
-                      3. 开启使用计时循环（允许上网期间自动执行「用满休息」）
+                      3. 开启使用计时循环（可选，允许上网期间自动执行「用满休息」）
                     </label>
 
                     {cycleEnabled && (
