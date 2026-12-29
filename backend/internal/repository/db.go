@@ -43,7 +43,9 @@ func Open(cfg *config.Config) (*gorm.DB, error) {
 		&domain.Profile{},
 		&domain.Device{},
 		&domain.TimeSchedule{},
+		&domain.HolidayOverride{},
 		&domain.ControlPolicy{},
+		&domain.WatchRestState{},
 		&domain.AuditLog{},
 	); err != nil {
 		return nil, fmt.Errorf("auto migrate: %w", err)

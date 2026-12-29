@@ -75,12 +75,41 @@ export interface DiscoveredClient {
   already_managed: boolean
 }
 
+export interface WatchRestConfig {
+  block_workdays: boolean
+  holiday_all_day: boolean
+  holiday_start: string
+  holiday_end: string
+  watch_limit_min: number
+  rest_duration_min: number
+  active_threshold_kbps: number
+}
+
+export interface WatchRestState {
+  id: number
+  policy_id: number
+  device_id: number
+  state: 'idle' | 'watching' | 'paused' | 'resting' | 'blocked_window'
+  accumulated_watch_sec: number
+  accumulated_idle_sec: number
+  rest_until?: string
+  last_active: boolean
+  last_traffic_bps: number
+}
+
+export interface HolidayOverride {
+  id: number
+  date: string
+  day_type: 'holiday' | 'workday'
+  note: string
+}
+
 export interface ControlPolicy {
   id: number
   router_id: number
   device_id: number
   name: string
-  policy_type: 'block' | 'qos'
+  policy_type: 'block' | 'qos' | 'watch_rest'
   interface: string
   upload_kbps: number
   download_kbps: number
@@ -93,6 +122,8 @@ export interface ControlPolicy {
   ikuai_tagname: string
   sync_status: 'synced' | 'pending' | 'failed'
   sync_error: string
+  extra_config?: string
+  watch_rest_state?: WatchRestState
 }
 
 export interface ManagedDevice {

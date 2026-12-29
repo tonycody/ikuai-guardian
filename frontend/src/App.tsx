@@ -7,6 +7,7 @@ import { LoginPage } from './pages/LoginPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { RoutersPage } from './pages/RoutersPage'
 import { DevicesPage } from './pages/DevicesPage'
+import { SchedulesPage } from './pages/SchedulesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
 
@@ -94,20 +95,7 @@ export function App() {
               />
             }
           />
-          <Route
-            path="/schedules"
-            element={
-              <PlaceholderPage
-                title="时间周期与策略"
-                description="配置工作日/周末/寒暑假时间周期模板、分时段限速及临时奖励放行。"
-                endpoints={[
-                  'CRUD /api/v4.0/time-objects',
-                  'GET /api/v4.0/time-objects/ref',
-                  'CRUD + PATCH /api/v4.0/security/app-protocols/professional/rules',
-                ]}
-              />
-            }
-          />
+          <Route path="/schedules" element={<SchedulesPage user={user} />} />
           <Route
             path="/audit-logs"
             element={

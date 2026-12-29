@@ -1,0 +1,140 @@
+package scheduler
+
+import (
+	"testing"
+	"time"
+
+	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
+)
+
+func advanceMinutes(state *domain.WatchRestState, cfg domain.WatchRestConfig, start time.Time, minutes int, isHoliday, isActive bool) (time.Time, bool) {
+	t := start
+	var blocked bool
+	for i := 0; i < minutes; i++ {
+		t = t.Add(time.Minute)
+		blocked = EvaluateWatchRestStep(state, cfg, t, isHoliday, isActive, 500*1024)
+	}
+	return t, blocked
+}
+
+func TestWatchRest_WorkdayBlockedAndHolidayWindow(t *testing.T) {
+	cfg := domain.WatchRestConfig{
+		BlockWorkdays:   true,
+		HolidayAllDay:   false,
+		HolidayStart:    "07:00",
+		HolidayEnd:      "21:00",
+		WatchLimitMin:   40,
+		RestDurationMin: 15,
+	}
+
+	// 1. 周三（工作日）不允许使用
+	wed := time.Date(2026, 12, 30, 10, 0, 0, 0, time.Local)
+	if IsHoliday(wed, nil) {
+		t.Fatal("expected Wednesday to be workday")
+	}
+	st := &domain.WatchRestState{State: "idle"}
+	if blocked := EvaluateWatchRestStep(st, cfg, wed, false, true, 0); !blocked || st.State != "blocked_window" {
+		t.Fatalf("expected workday blocked_window, got blocked=%v state=%s", blocked, st.State)
+	}
+
+	// 2. 周三若被标记为法定节假日，则允许使用
+	overrides := map[string]string{"2026-12-30": "holiday"}
+	if !IsHoliday(wed, overrides) {
+		t.Fatal("expected overridden Wednesday to be holiday")
+	}
+
+	// 3. 周六（节假日）06:50 在 07:00~21:00 窗口外 -> 阻断
+	satEarly := time.Date(2026, 12, 26, 6, 50, 0, 0, time.Local)
+	if blocked := EvaluateWatchRestStep(st, cfg, satEarly, true, true, 0); !blocked || st.State != "blocked_window" {
+		t.Fatalf("expected early holiday blocked_window, got blocked=%v state=%s", blocked, st.State)
+	}
+
+	// 4. 周六 07:05 进入窗口 -> 放行
+	satOpen := time.Date(2026, 12, 26, 7, 5, 0, 0, time.Local)
+	if blocked := EvaluateWatchRestStep(st, cfg, satOpen, true, false, 0); blocked || st.State != "idle" {
+		t.Fatalf("expected holiday in window allowed, got blocked=%v state=%s", blocked, st.State)
+	}
+}
+
+func TestWatchRest_AccumulateWhenOffLessThanRest(t *testing.T) {
+	// 场景：可看 40 分钟、休 15 分钟。
+	// 看 20 分钟 -> 关电视 5 分钟(<15m) -> 再看 20 分钟 -> 累加达 40 分钟触发 15 分钟强制休息 -> 15 分钟后恢复
+	cfg := domain.WatchRestConfig{
+		BlockWorkdays:   true,
+		HolidayAllDay:   false,
+		HolidayStart:    "07:00",
+		HolidayEnd:      "21:00",
+		WatchLimitMin:   40,
+		RestDurationMin: 15,
+	}
+
+	t0 := time.Date(2026, 12, 26, 9, 0, 0, 0, time.Local)
+	st := &domain.WatchRestState{State: "idle", LastTickAt: &t0}
+
+	// 连续看 20 分钟
+	t1, blocked := advanceMinutes(st, cfg, t0, 20, true, true)
+	if blocked || st.State != "watching" || st.AccumulatedWatchSec != 20*60 {
+		t.Fatalf("after 20m watch: blocked=%v state=%s watchSec=%d", blocked, st.State, st.AccumulatedWatchSec)
+	}
+
+	// 关电视 5 分钟（< 15 分钟），应保持 paused 且保留 20 分钟观看累计
+	t2, blocked := advanceMinutes(st, cfg, t1, 5, true, false)
+	if blocked || st.State != "paused" || st.AccumulatedWatchSec != 20*60 || st.AccumulatedIdleSec != 5*60 {
+		t.Fatalf("after 5m pause: blocked=%v state=%s watchSec=%d idleSec=%d", blocked, st.State, st.AccumulatedWatchSec, st.AccumulatedIdleSec)
+	}
+
+	// 再打开看 19 分钟 -> 累计 39 分钟，仍允许观看
+	t3, blocked := advanceMinutes(st, cfg, t2, 19, true, true)
+	if blocked || st.State != "watching" || st.AccumulatedWatchSec != 39*60 {
+		t.Fatalf("after +19m watch: blocked=%v state=%s watchSec=%d", blocked, st.State, st.AccumulatedWatchSec)
+	}
+
+	// 再看 1 分钟 -> 累计满 40 分钟，触发 15 分钟强制休息（断网）
+	t4, blocked := advanceMinutes(st, cfg, t3, 1, true, true)
+	if !blocked || st.State != "resting" || st.RestUntil == nil {
+		t.Fatalf("at 40m limit expected resting: blocked=%v state=%s", blocked, st.State)
+	}
+
+	// 强制休息 14 分钟时仍阻断
+	t5, blocked := advanceMinutes(st, cfg, t4, 14, true, true)
+	if !blocked || st.State != "resting" {
+		t.Fatalf("after 14m rest expected still resting: blocked=%v state=%s", blocked, st.State)
+	}
+
+	// 满 15 分钟后自动解除限制
+	_, blocked = advanceMinutes(st, cfg, t5, 1, true, false)
+	if blocked || st.State != "idle" {
+		t.Fatalf("after 15m rest expected idle & unblocked: blocked=%v state=%s", blocked, st.State)
+	}
+}
+
+func TestWatchRest_ResetWhenOffReachesRestDuration(t *testing.T) {
+	// 场景：看 20 分钟 -> 关电视 >= 15 分钟 -> 再打开观看，时间应从头计算，再看 20 分钟不会触发休息
+	cfg := domain.WatchRestConfig{
+		BlockWorkdays:   true,
+		HolidayAllDay:   true,
+		WatchLimitMin:   40,
+		RestDurationMin: 15,
+	}
+
+	t0 := time.Date(2026, 12, 26, 14, 0, 0, 0, time.Local)
+	st := &domain.WatchRestState{State: "idle", LastTickAt: &t0}
+
+	// 看 20 分钟
+	t1, _ := advanceMinutes(st, cfg, t0, 20, true, true)
+	if st.AccumulatedWatchSec != 20*60 {
+		t.Fatalf("expected 1200s, got %d", st.AccumulatedWatchSec)
+	}
+
+	// 关电视 15 分钟 -> 应清零重置回 idle
+	t2, blocked := advanceMinutes(st, cfg, t1, 15, true, false)
+	if blocked || st.State != "idle" || st.AccumulatedWatchSec != 0 {
+		t.Fatalf("after 15m off expected reset: blocked=%v state=%s watchSec=%d", blocked, st.State, st.AccumulatedWatchSec)
+	}
+
+	// 重新打开看 20 分钟 -> 从头计算，此时仅累计 20 分钟，不触发休息
+	_, blocked = advanceMinutes(st, cfg, t2, 20, true, true)
+	if blocked || st.State != "watching" || st.AccumulatedWatchSec != 20*60 {
+		t.Fatalf("after restart 20m expected watching 1200s: blocked=%v state=%s watchSec=%d", blocked, st.State, st.AccumulatedWatchSec)
+	}
+}

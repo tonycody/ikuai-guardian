@@ -1,0 +1,345 @@
+package scheduler
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
+	"github.com/tonycody/ikuai-guardian/backend/internal/ikuai"
+	"gorm.io/gorm"
+)
+
+// IsHoliday 判断指定日期是否为节假日（优先读取 HolidayOverride，其次默认周六/周日为节假日）。
+func IsHoliday(now time.Time, overrides map[string]string) bool {
+	dateKey := now.Format("2006-01-02")
+	if dayType, ok := overrides[dateKey]; ok {
+		return dayType == "holiday"
+	}
+	wd := now.Weekday()
+	return wd == time.Saturday || wd == time.Sunday
+}
+
+// IsInAllowedWindow 判断当前时刻是否处于允许使用的日期与时间窗口内。
+func IsInAllowedWindow(now time.Time, cfg domain.WatchRestConfig, isHoliday bool) bool {
+	if !isHoliday {
+		return !cfg.BlockWorkdays
+	}
+	if cfg.HolidayAllDay {
+		return true
+	}
+	start := strings.TrimSpace(cfg.HolidayStart)
+	end := strings.TrimSpace(cfg.HolidayEnd)
+	if start == "" || end == "" {
+		return true
+	}
+	hhmm := now.Format("15:04")
+	if start <= end {
+		return hhmm >= start && hhmm <= end
+	}
+	// 兼容跨午夜窗口
+	return hhmm >= start || hhmm <= end
+}
+
+// EvaluateWatchRestStep 执行单次状态机推进，返回当前是否应对设备实施断网（shouldBlock）。
+func EvaluateWatchRestStep(
+	state *domain.WatchRestState,
+	cfg domain.WatchRestConfig,
+	now time.Time,
+	isHoliday bool,
+	isActive bool,
+	trafficBps int64,
+) (shouldBlock bool) {
+	deltaSec := 0
+	if state.LastTickAt != nil {
+		d := int(now.Sub(*state.LastTickAt).Seconds())
+		if d > 0 {
+			if d > 120 {
+				d = 120
+			}
+			deltaSec = d
+		}
+	}
+	nowCopy := now
+	state.LastTickAt = &nowCopy
+	state.LastActive = isActive
+	state.LastTrafficBps = trafficBps
+
+	// 1. 检查是否处于允许使用的日期与时间窗口
+	if !IsInAllowedWindow(now, cfg, isHoliday) {
+		state.State = "blocked_window"
+		state.AccumulatedWatchSec = 0
+		state.AccumulatedIdleSec = 0
+		state.RestUntil = nil
+		return true
+	}
+
+	// 2. 若正处于强制休息期，检查是否已休满
+	if state.State == "resting" {
+		if state.RestUntil != nil && now.Before(*state.RestUntil) {
+			return true
+		}
+		// 强制休息结束，恢复可用并清零计时
+		state.State = "idle"
+		state.AccumulatedWatchSec = 0
+		state.AccumulatedIdleSec = 0
+		state.RestUntil = nil
+		return false
+	}
+
+	// 3. 若刚从非允许窗口进入允许窗口，重置状态并放行
+	if state.State == "blocked_window" {
+		state.State = "idle"
+		state.AccumulatedWatchSec = 0
+		state.AccumulatedIdleSec = 0
+		state.RestUntil = nil
+	}
+
+	// 若未配置单次观看时长上限（<=0），仅做窗口放行
+	if cfg.WatchLimitMin <= 0 {
+		if isActive {
+			state.State = "watching"
+		} else {
+			state.State = "idle"
+		}
+		return false
+	}
+
+	watchLimitSec := cfg.WatchLimitMin * 60
+	restDurationSec := cfg.RestDurationMin * 60
+	if restDurationSec <= 0 {
+		restDurationSec = 15 * 60
+	}
+
+	// 4. 允许窗口内：根据设备当前是否活跃观看更新累计时长
+	if isActive {
+		// 正在观看：清零暂停计时，继续累加观看时长（支持关机 < 休息时长后接着累加）
+		state.AccumulatedIdleSec = 0
+		state.AccumulatedWatchSec += deltaSec
+		if state.AccumulatedWatchSec >= watchLimitSec {
+			restUntil := now.Add(time.Duration(restDurationSec) * time.Second)
+			state.State = "resting"
+			state.RestUntil = &restUntil
+			state.AccumulatedWatchSec = 0
+			state.AccumulatedIdleSec = 0
+			return true
+		}
+		state.State = "watching"
+		return false
+	}
+
+	// 5. 设备未在观看（关机或待机）
+	if state.AccumulatedWatchSec > 0 {
+		state.AccumulatedIdleSec += deltaSec
+		if state.AccumulatedIdleSec >= restDurationSec {
+			// 关闭/空闲达到或超过休息时长：观看时间清零，下次打开从头计算
+			state.AccumulatedWatchSec = 0
+			state.AccumulatedIdleSec = 0
+			state.State = "idle"
+		} else {
+			// 尚未达到休息时长：保持 paused，保留已观看时长
+			state.State = "paused"
+		}
+	} else {
+		state.State = "idle"
+		state.AccumulatedIdleSec = 0
+	}
+	return false
+}
+
+// WatchRestEngine 后台定时评估引擎，每 15 秒轮询并驱动爱快 4.0 MAC 规则启停。
+type WatchRestEngine struct {
+	db       *gorm.DB
+	interval time.Duration
+	mu       sync.Mutex
+	lastEnf  map[uint]bool // policyID -> 上次下发到爱快的 enabled 状态，避免重复 PATCH
+}
+
+func NewWatchRestEngine(db *gorm.DB, interval time.Duration) *WatchRestEngine {
+	if interval <= 0 {
+		interval = 15 * time.Second
+	}
+	return &WatchRestEngine{
+		db:       db,
+		interval: interval,
+		lastEnf:  make(map[uint]bool),
+	}
+}
+
+func (e *WatchRestEngine) Start(ctx context.Context) {
+	ticker := time.NewTicker(e.interval)
+	defer ticker.Stop()
+
+	e.Tick(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			e.Tick(ctx)
+		}
+	}
+}
+
+func (e *WatchRestEngine) ClearCache(policyID uint) {
+	e.mu.Lock()
+	delete(e.lastEnf, policyID)
+	e.mu.Unlock()
+}
+
+func (e *WatchRestEngine) Tick(ctx context.Context) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	var policies []domain.ControlPolicy
+	if err := e.db.Where("policy_type = ? AND enabled = ?", "watch_rest", true).Find(&policies).Error; err != nil {
+		log.Printf("[watch-rest] query policies failed: %v", err)
+		return
+	}
+	if len(policies) == 0 {
+		return
+	}
+
+	// 加载节假日覆盖表
+	var holidayRows []domain.HolidayOverride
+	e.db.Find(&holidayRows)
+	overrides := make(map[string]string, len(holidayRows))
+	for _, h := range holidayRows {
+		overrides[h.Date] = h.DayType
+	}
+
+	// 按路由器分组批量拉取在线终端，减少对路由器的请求次数
+	byRouter := make(map[uint][]domain.ControlPolicy)
+	for _, p := range policies {
+		byRouter[p.RouterID] = append(byRouter[p.RouterID], p)
+	}
+
+	now := time.Now()
+	isHoliday := IsHoliday(now, overrides)
+
+	for routerID, rPolicies := range byRouter {
+		var router domain.Router
+		if err := e.db.First(&router, routerID).Error; err != nil || router.BaseURL == "" || router.Token == "" {
+			continue
+		}
+
+		client := ikuai.NewClient(router.BaseURL, router.Token)
+		clients, listErr := client.ListClients(ctx, 300)
+		onlineMap := make(map[string]ikuai.DiscoveredClient, len(clients))
+		if listErr == nil {
+			for _, cl := range clients {
+				onlineMap[strings.ToUpper(cl.MAC)] = cl
+			}
+		}
+
+		for i := range rPolicies {
+			p := &rPolicies[i]
+			e.evaluateSingle(ctx, client, p, onlineMap, listErr, now, isHoliday)
+		}
+	}
+}
+
+func (e *WatchRestEngine) evaluateSingle(
+	ctx context.Context,
+	client *ikuai.Client,
+	p *domain.ControlPolicy,
+	onlineMap map[string]ikuai.DiscoveredClient,
+	listErr error,
+	now time.Time,
+	isHoliday bool,
+) {
+	var device domain.Device
+	if err := e.db.First(&device, p.DeviceID).Error; err != nil {
+		return
+	}
+
+	var cfg domain.WatchRestConfig
+	if err := json.Unmarshal([]byte(p.ExtraConfig), &cfg); err != nil {
+		return
+	}
+
+	var state domain.WatchRestState
+	if err := e.db.Where("policy_id = ?", p.ID).First(&state).Error; err != nil {
+		state = domain.WatchRestState{
+			PolicyID: p.ID,
+			DeviceID: device.ID,
+			State:    "idle",
+		}
+	}
+
+	isActive := false
+	var trafficBps int64
+	if listErr == nil {
+		if cl, ok := onlineMap[strings.ToUpper(device.MAC)]; ok && cl.IsOnline {
+			trafficBps = cl.Upload + cl.Download
+			thresholdBytes := int64(cfg.ActiveThresholdKBps) * 1024
+			if thresholdBytes <= 0 || trafficBps >= thresholdBytes {
+				isActive = true
+			}
+		}
+	}
+
+	shouldBlock := EvaluateWatchRestStep(&state, cfg, now, isHoliday, isActive, trafficBps)
+
+	if state.ID == 0 {
+		_ = e.db.Create(&state).Error
+	} else {
+		_ = e.db.Save(&state).Error
+	}
+
+	// 同步到爱快 4.0 MAC 控制规则（全天规则，通过 enabled=yes/no 精准控制通断）
+	e.enforceOnRouter(ctx, client, &device, p, shouldBlock)
+}
+
+func (e *WatchRestEngine) enforceOnRouter(
+	ctx context.Context,
+	client *ikuai.Client,
+	device *domain.Device,
+	p *domain.ControlPolicy,
+	shouldBlock bool,
+) {
+	prev, known := e.lastEnf[p.ID]
+	if known && prev == shouldBlock && p.IkuaiRuleID != "" && p.SyncStatus == "synced" {
+		return
+	}
+
+	if p.IkuaiRuleID == "" {
+		comment := fmt.Sprintf("[ikuai-guardian] watch_rest device=%s policy=%d", device.Alias, p.ID)
+		allDay := []ikuai.TimeItem{{
+			Type:      "weekly",
+			Weekdays:  "1234567",
+			StartTime: "00:00",
+			EndTime:   "23:59",
+			Comment:   "ig_watch_rest",
+		}}
+		rowID, err := client.CreateMacRule(ctx, p.IkuaiTagName, device.MAC, comment, shouldBlock, allDay)
+		if err != nil {
+			p.SyncStatus = "failed"
+			p.SyncError = err.Error()
+			_ = e.db.Save(p).Error
+			return
+		}
+		p.IkuaiRuleID = rowID
+		p.SyncStatus = "synced"
+		p.SyncError = ""
+		_ = e.db.Save(p).Error
+		e.lastEnf[p.ID] = shouldBlock
+		return
+	}
+
+	if err := client.ToggleMacRule(ctx, p.IkuaiRuleID, shouldBlock); err != nil {
+		p.SyncStatus = "failed"
+		p.SyncError = err.Error()
+		_ = e.db.Save(p).Error
+		return
+	}
+
+	p.SyncStatus = "synced"
+	p.SyncError = ""
+	_ = e.db.Save(p).Error
+	e.lastEnf[p.ID] = shouldBlock
+}

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -9,20 +10,22 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
 	"github.com/tonycody/ikuai-guardian/backend/internal/ikuai"
+	"github.com/tonycody/ikuai-guardian/backend/internal/scheduler"
 	"gorm.io/gorm"
 )
 
 type PolicyHandler struct {
-	db *gorm.DB
+	db     *gorm.DB
+	engine *scheduler.WatchRestEngine
 }
 
-func NewPolicyHandler(db *gorm.DB) *PolicyHandler {
-	return &PolicyHandler{db: db}
+func NewPolicyHandler(db *gorm.DB, engine *scheduler.WatchRestEngine) *PolicyHandler {
+	return &PolicyHandler{db: db, engine: engine}
 }
 
 func (h *PolicyHandler) ListByDevice(c *gin.Context) {
 	var policies []domain.ControlPolicy
-	if err := h.db.Where("device_id = ?", c.Param("id")).Order("id desc").Find(&policies).Error; err != nil {
+	if err := h.db.Preload("WatchRestState").Where("device_id = ?", c.Param("id")).Order("id desc").Find(&policies).Error; err != nil {
 		Err(c, http.StatusInternalServerError, "查询设备规则失败")
 		return
 	}
@@ -30,16 +33,17 @@ func (h *PolicyHandler) ListByDevice(c *gin.Context) {
 }
 
 type createPolicyRequest struct {
-	Name         string `json:"name"`
-	PolicyType   string `json:"policy_type" binding:"required"` // block | qos
-	Interface    string `json:"interface"`
-	UploadKbps   int    `json:"upload_kbps"`
-	DownloadKbps int    `json:"download_kbps"`
-	ScheduleType string `json:"schedule_type"` // always | weekly | date
-	Weekdays     string `json:"weekdays"`
-	StartTime    string `json:"start_time"`
-	EndTime      string `json:"end_time"`
-	Enabled      *bool  `json:"enabled"`
+	Name            string                  `json:"name"`
+	PolicyType      string                  `json:"policy_type" binding:"required"` // block | qos | watch_rest
+	Interface       string                  `json:"interface"`
+	UploadKbps      int                     `json:"upload_kbps"`
+	DownloadKbps    int                     `json:"download_kbps"`
+	ScheduleType    string                  `json:"schedule_type"` // always | weekly | date
+	Weekdays        string                  `json:"weekdays"`
+	StartTime       string                  `json:"start_time"`
+	EndTime         string                  `json:"end_time"`
+	Enabled         *bool                   `json:"enabled"`
+	WatchRestConfig *domain.WatchRestConfig `json:"watch_rest_config"`
 }
 
 func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
@@ -55,12 +59,12 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 		return
 	}
 
-	if req.PolicyType != "block" && req.PolicyType != "qos" {
-		Err(c, http.StatusBadRequest, "规则类型仅支持 block（断网控制）或 qos（带宽限速）")
+	if req.PolicyType != "block" && req.PolicyType != "qos" && req.PolicyType != "watch_rest" {
+		Err(c, http.StatusBadRequest, "规则类型仅支持 block、qos 或 watch_rest")
 		return
 	}
-	if device.IsProtected && req.PolicyType == "block" {
-		Err(c, http.StatusForbidden, "该设备已开启防误锁保护，禁止创建断网规则")
+	if device.IsProtected && (req.PolicyType == "block" || req.PolicyType == "watch_rest") {
+		Err(c, http.StatusForbidden, "该设备已开启防误锁保护，禁止创建断网或观影休息断网规则")
 		return
 	}
 	if req.PolicyType == "qos" && req.UploadKbps <= 0 && req.DownloadKbps <= 0 {
@@ -68,8 +72,34 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 		return
 	}
 
+	var extraConfig string
+	if req.PolicyType == "watch_rest" {
+		if req.WatchRestConfig == nil {
+			Err(c, http.StatusBadRequest, "请填写观影休息策略配置")
+			return
+		}
+		cfg := *req.WatchRestConfig
+		if cfg.WatchLimitMin < 0 || cfg.RestDurationMin < 0 {
+			Err(c, http.StatusBadRequest, "观看时长与休息时长不能为负数")
+			return
+		}
+		if cfg.WatchLimitMin > 0 && cfg.RestDurationMin <= 0 {
+			cfg.RestDurationMin = 15
+		}
+		if !cfg.HolidayAllDay {
+			if strings.TrimSpace(cfg.HolidayStart) == "" {
+				cfg.HolidayStart = "07:00"
+			}
+			if strings.TrimSpace(cfg.HolidayEnd) == "" {
+				cfg.HolidayEnd = "21:00"
+			}
+		}
+		b, _ := json.Marshal(cfg)
+		extraConfig = string(b)
+	}
+
 	scheduleType := strings.TrimSpace(req.ScheduleType)
-	if scheduleType == "" {
+	if scheduleType == "" || req.PolicyType == "watch_rest" {
 		scheduleType = "always"
 	}
 	weekdays := strings.TrimSpace(req.Weekdays)
@@ -97,10 +127,17 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		if req.PolicyType == "block" {
+		switch req.PolicyType {
+		case "block":
 			name = "禁止上网"
-		} else {
+		case "qos":
 			name = fmt.Sprintf("限速 ↑%d / ↓%d Kbps", req.UploadKbps, req.DownloadKbps)
+		case "watch_rest":
+			if req.WatchRestConfig.WatchLimitMin > 0 {
+				name = fmt.Sprintf("看%d分休%d分", req.WatchRestConfig.WatchLimitMin, req.WatchRestConfig.RestDurationMin)
+			} else {
+				name = "节假日时段控制"
+			}
 		}
 	}
 
@@ -118,6 +155,7 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 		EndTime:      endTime,
 		Enabled:      enabled,
 		SyncStatus:   "pending",
+		ExtraConfig:  extraConfig,
 	}
 
 	if err := h.db.Create(&policy).Error; err != nil {
@@ -127,15 +165,32 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 
 	macCompact := strings.ToLower(strings.ReplaceAll(device.MAC, ":", ""))
 	prefix := "ig_blk"
-	if policy.PolicyType == "qos" {
+	switch policy.PolicyType {
+	case "qos":
 		prefix = "ig_qos"
+	case "watch_rest":
+		prefix = "ig_wr"
 	}
 	policy.IkuaiTagName = fmt.Sprintf("%s_%s_%d", prefix, macCompact, policy.ID)
-
-	// 尝试立即同步至所属爱快 4.0 路由器
-	h.syncPolicyToRouter(c.Request.Context(), &device, &policy)
 	_ = h.db.Save(&policy).Error
 
+	if policy.PolicyType == "watch_rest" {
+		state := domain.WatchRestState{
+			PolicyID: policy.ID,
+			DeviceID: device.ID,
+			State:    "idle",
+		}
+		_ = h.db.Create(&state).Error
+		if h.engine != nil {
+			h.engine.Tick(c.Request.Context())
+		}
+		_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error
+		OK(c, policy)
+		return
+	}
+
+	h.syncPolicyToRouter(c.Request.Context(), &device, &policy)
+	_ = h.db.Save(&policy).Error
 	OK(c, policy)
 }
 
@@ -161,7 +216,15 @@ func (h *PolicyHandler) Toggle(c *gin.Context) {
 		var router domain.Router
 		if err := h.db.First(&router, policy.RouterID).Error; err == nil && router.BaseURL != "" && router.Token != "" {
 			client := ikuai.NewClient(router.BaseURL, router.Token)
-			if policy.IkuaiRuleID == "" {
+			if policy.PolicyType == "watch_rest" {
+				if h.engine != nil {
+					h.engine.ClearCache(policy.ID)
+				}
+				if !policy.Enabled && policy.IkuaiRuleID != "" {
+					// 暂停观影休息规则时，立即放行设备网络
+					_ = client.ToggleMacRule(c.Request.Context(), policy.IkuaiRuleID, false)
+				}
+			} else if policy.IkuaiRuleID == "" {
 				h.syncPolicyToRouter(c.Request.Context(), &device, &policy)
 			} else {
 				var syncErr error
@@ -186,6 +249,36 @@ func (h *PolicyHandler) Toggle(c *gin.Context) {
 		Err(c, http.StatusInternalServerError, "更新规则状态失败")
 		return
 	}
+	if policy.PolicyType == "watch_rest" && policy.Enabled && h.engine != nil {
+		h.engine.Tick(c.Request.Context())
+	}
+	_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error
+	OK(c, policy)
+}
+
+// ResetWatchRestState 手动重置观影休息计时并解除当前强制休息状态。
+func (h *PolicyHandler) ResetWatchRestState(c *gin.Context) {
+	var policy domain.ControlPolicy
+	if err := h.db.Where("id = ? AND device_id = ?", c.Param("policyId"), c.Param("id")).First(&policy).Error; err != nil {
+		Err(c, http.StatusNotFound, "规则不存在")
+		return
+	}
+	if policy.PolicyType != "watch_rest" {
+		Err(c, http.StatusBadRequest, "仅观影休息规则支持重置计时")
+		return
+	}
+
+	h.db.Model(&domain.WatchRestState{}).Where("policy_id = ?", policy.ID).Updates(map[string]any{
+		"state":                 "idle",
+		"accumulated_watch_sec": 0,
+		"accumulated_idle_sec":  0,
+		"rest_until":            nil,
+	})
+	if h.engine != nil {
+		h.engine.ClearCache(policy.ID)
+		h.engine.Tick(c.Request.Context())
+	}
+	_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error
 	OK(c, policy)
 }
 
@@ -195,6 +288,16 @@ func (h *PolicyHandler) Sync(c *gin.Context) {
 		Err(c, http.StatusNotFound, "规则不存在")
 		return
 	}
+	if policy.PolicyType == "watch_rest" {
+		if h.engine != nil {
+			h.engine.ClearCache(policy.ID)
+			h.engine.Tick(c.Request.Context())
+		}
+		_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error
+		OK(c, policy)
+		return
+	}
+
 	var device domain.Device
 	if err := h.db.First(&device, policy.DeviceID).Error; err != nil {
 		Err(c, http.StatusNotFound, "控制设备不存在")
@@ -218,7 +321,7 @@ func (h *PolicyHandler) Delete(c *gin.Context) {
 		if err := h.db.First(&router, policy.RouterID).Error; err == nil && router.BaseURL != "" && router.Token != "" {
 			client := ikuai.NewClient(router.BaseURL, router.Token)
 			switch policy.PolicyType {
-			case "block":
+			case "block", "watch_rest":
 				_ = client.DeleteMacRule(c.Request.Context(), policy.IkuaiRuleID)
 			case "qos":
 				_ = client.DeleteQoSMacRule(c.Request.Context(), policy.IkuaiRuleID)
@@ -226,6 +329,10 @@ func (h *PolicyHandler) Delete(c *gin.Context) {
 		}
 	}
 
+	if h.engine != nil {
+		h.engine.ClearCache(policy.ID)
+	}
+	_ = h.db.Where("policy_id = ?", policy.ID).Delete(&domain.WatchRestState{}).Error
 	if err := h.db.Delete(&policy).Error; err != nil {
 		Err(c, http.StatusInternalServerError, "删除规则失败")
 		return
@@ -250,7 +357,6 @@ func (h *PolicyHandler) syncPolicyToRouter(ctx context.Context, device *domain.D
 	comment := fmt.Sprintf("[ikuai-guardian] device=%s policy=%d", device.Alias, policy.ID)
 	timeItems := buildIkuaiTimeItems(policy.ScheduleType, policy.Weekdays, policy.StartTime, policy.EndTime)
 
-	// 若已存在旧规则 ID，先尝试删除再重建以保持参数完全一致
 	if policy.IkuaiRuleID != "" {
 		switch policy.PolicyType {
 		case "block":
@@ -282,7 +388,6 @@ func (h *PolicyHandler) syncPolicyToRouter(ctx context.Context, device *domain.D
 	policy.SyncError = ""
 }
 
-// buildIkuaiTimeItems 将周期配置转换为爱快 4.0 规则时间段（自动拆分跨午夜时段）。
 func buildIkuaiTimeItems(scheduleType, weekdays, startTime, endTime string) []ikuai.TimeItem {
 	if scheduleType == "date" {
 		return []ikuai.TimeItem{
@@ -314,7 +419,6 @@ func buildIkuaiTimeItems(scheduleType, weekdays, startTime, endTime string) []ik
 			},
 		}
 	}
-	// 跨午夜自动拆分为当日与次日两段
 	nextDays := shiftWeekdays(weekdays)
 	return []ikuai.TimeItem{
 		{

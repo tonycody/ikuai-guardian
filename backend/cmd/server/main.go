@@ -15,6 +15,7 @@ import (
 	"github.com/tonycody/ikuai-guardian/backend/internal/handler"
 	"github.com/tonycody/ikuai-guardian/backend/internal/middleware"
 	"github.com/tonycody/ikuai-guardian/backend/internal/repository"
+	"github.com/tonycody/ikuai-guardian/backend/internal/scheduler"
 	"github.com/tonycody/ikuai-guardian/backend/web"
 )
 
@@ -34,12 +35,15 @@ func main() {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 
+	watchRestEngine := scheduler.NewWatchRestEngine(db, 15*time.Second)
+
 	healthH := handler.NewHealthHandler(cfg)
 	setupH := handler.NewSetupHandler(db, cfg)
 	authH := handler.NewAuthHandler(db, cfg)
 	routerH := handler.NewRouterHandler(db)
 	deviceH := handler.NewDeviceHandler(db)
-	policyH := handler.NewPolicyHandler(db)
+	policyH := handler.NewPolicyHandler(db, watchRestEngine)
+	holidayH := handler.NewHolidayHandler(db)
 
 	api := r.Group("/api/v1")
 	{
@@ -57,6 +61,7 @@ func main() {
 			// 路由 + 设备维度：受控设备与规则管理
 			protected.GET("/devices", deviceH.List)
 			protected.GET("/devices/:id/policies", policyH.ListByDevice)
+			protected.GET("/holidays", holidayH.List)
 
 			operator := protected.Group("")
 			operator.Use(middleware.RequireRoles(domain.RoleSuperAdmin, domain.RoleParent))
@@ -69,7 +74,11 @@ func main() {
 				operator.POST("/devices/:id/policies", policyH.CreateForDevice)
 				operator.PATCH("/devices/:id/policies/:policyId/toggle", policyH.Toggle)
 				operator.POST("/devices/:id/policies/:policyId/sync", policyH.Sync)
+				operator.POST("/devices/:id/policies/:policyId/reset-state", policyH.ResetWatchRestState)
 				operator.DELETE("/devices/:id/policies/:policyId", policyH.Delete)
+
+				operator.POST("/holidays", holidayH.Upsert)
+				operator.DELETE("/holidays/:id", holidayH.Delete)
 			}
 
 			// 多路由器管理（仅超管可增删改与测试）
@@ -97,6 +106,9 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// 启动观影/使用-休息循环调度引擎（每 15 秒评估并驱动爱快 4.0 规则）
+	go watchRestEngine.Start(ctx)
 
 	go func() {
 		log.Printf("ikuai-guardian (%s) listening on %s", cfg.Version, cfg.Addr)

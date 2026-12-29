@@ -17,6 +17,8 @@ import {
   Search,
   Ban,
   Gauge,
+  Timer,
+  RotateCcw,
   X,
   Power,
 } from 'lucide-react'
@@ -27,6 +29,7 @@ import {
   ManagedDevice,
   RouterConfig,
   UserInfo,
+  WatchRestConfig,
 } from '../lib/api'
 
 const DEVICE_TYPES = [
@@ -54,7 +57,60 @@ function DeviceTypeIcon({ type }: { type: string }) {
   return <Icon className="w-5 h-5 text-slate-600" />
 }
 
+function parseWatchRestConfig(raw?: string): WatchRestConfig | null {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as WatchRestConfig
+  } catch {
+    return null
+  }
+}
+
+function formatWatchRestSummary(p: ControlPolicy) {
+  const cfg = parseWatchRestConfig(p.extra_config)
+  if (!cfg) return '观影休息规则'
+  const parts: string[] = []
+  parts.push(cfg.block_workdays ? '工作日禁用' : '工作日可用')
+  parts.push(cfg.holiday_all_day ? '节假日全天可用' : `节假日 ${cfg.holiday_start}~${cfg.holiday_end}`)
+  if (cfg.watch_limit_min > 0) {
+    parts.push(`看 ${cfg.watch_limit_min} 分钟休 ${cfg.rest_duration_min} 分钟`)
+  }
+  return parts.join(' · ')
+}
+
+function formatWatchRestLiveBadge(p: ControlPolicy) {
+  const st = p.watch_rest_state
+  const cfg = parseWatchRestConfig(p.extra_config)
+  if (!st || !cfg) return null
+  const watchMin = Math.floor(st.accumulated_watch_sec / 60)
+  const idleMin = Math.floor(st.accumulated_idle_sec / 60)
+  switch (st.state) {
+    case 'watching':
+      return {
+        cls: 'bg-emerald-100 text-emerald-800',
+        text: `观看中：已看 ${watchMin}/${cfg.watch_limit_min} 分钟`,
+      }
+    case 'paused':
+      return {
+        cls: 'bg-amber-100 text-amber-800',
+        text: `暂停中：已看 ${watchMin}/${cfg.watch_limit_min} 分 · 已关机 ${idleMin}/${cfg.rest_duration_min} 分`,
+      }
+    case 'resting': {
+      const until = st.rest_until ? new Date(st.rest_until).toLocaleTimeString() : ''
+      return {
+        cls: 'bg-rose-100 text-rose-800',
+        text: `强制休息中（已断网，${until} 恢复）`,
+      }
+    }
+    case 'blocked_window':
+      return { cls: 'bg-slate-200 text-slate-700', text: '非允许时段（已断网）' }
+    default:
+      return { cls: 'bg-slate-100 text-slate-600', text: '空闲待机（0 分钟）' }
+  }
+}
+
 function formatSchedule(p: ControlPolicy) {
+  if (p.policy_type === 'watch_rest') return formatWatchRestSummary(p)
   if (p.schedule_type === 'always') return '全天生效 (00:00 - 23:59)'
   if (p.schedule_type === 'date') return `日期区间：${p.start_time} ~ ${p.end_time}`
   const days = p.weekdays
@@ -93,13 +149,21 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   // Policy Management Modal for a specific Device
   const [activeDevice, setActiveDevice] = useState<ManagedDevice | null>(null)
   const [policyName, setPolicyName] = useState('')
-  const [policyType, setPolicyType] = useState<'block' | 'qos'>('block')
+  const [policyType, setPolicyType] = useState<'block' | 'qos' | 'watch_rest'>('watch_rest')
   const [uploadKbps, setUploadKbps] = useState(2048)
   const [downloadKbps, setDownloadKbps] = useState(5120)
   const [scheduleType, setScheduleType] = useState<'always' | 'weekly' | 'date'>('weekly')
   const [selectedWeekdays, setSelectedWeekdays] = useState<string[]>(['1', '2', '3', '4', '5'])
   const [startTime, setStartTime] = useState('22:00')
   const [endTime, setEndTime] = useState('07:00')
+  // Watch-Rest (TV Mode) fields
+  const [blockWorkdays, setBlockWorkdays] = useState(true)
+  const [holidayAllDay, setHolidayAllDay] = useState(false)
+  const [holidayStart, setHolidayStart] = useState('07:00')
+  const [holidayEnd, setHolidayEnd] = useState('21:00')
+  const [watchLimitMin, setWatchLimitMin] = useState(40)
+  const [restDurationMin, setRestDurationMin] = useState(15)
+  const [activeThresholdKBps, setActiveThresholdKBps] = useState(50)
   const [savingPolicy, setSavingPolicy] = useState(false)
 
   const canManage = user.role === 'super_admin' || user.role === 'parent'
@@ -259,6 +323,18 @@ export function DevicesPage({ user }: { user: UserInfo }) {
           start_time: startTime,
           end_time: endTime,
           enabled: true,
+          watch_rest_config:
+            policyType === 'watch_rest'
+              ? {
+                  block_workdays: blockWorkdays,
+                  holiday_all_day: holidayAllDay,
+                  holiday_start: holidayStart,
+                  holiday_end: holidayEnd,
+                  watch_limit_min: Number(watchLimitMin),
+                  rest_duration_min: Number(restDurationMin),
+                  active_threshold_kbps: Number(activeThresholdKBps),
+                }
+              : undefined,
         }),
       })
       setPolicyName('')
@@ -306,6 +382,17 @@ export function DevicesPage({ user }: { user: UserInfo }) {
       await loadAll()
     } catch (err) {
       setMsg({ type: 'err', text: err instanceof Error ? err.message : '同步失败' })
+    }
+  }
+
+  const handleResetWatchRest = async (p: ControlPolicy) => {
+    setMsg(null)
+    try {
+      await apiRequest(`/devices/${p.device_id}/policies/${p.id}/reset-state`, { method: 'POST' })
+      setMsg({ type: 'ok', text: `已重置规则「${p.name}」的观看与休息计时` })
+      await loadAll()
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : '重置失败' })
     }
   }
 
@@ -486,8 +573,10 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                         >
                           {p.policy_type === 'block' ? (
                             <Ban className="w-3 h-3" />
-                          ) : (
+                          ) : p.policy_type === 'qos' ? (
                             <Gauge className="w-3 h-3" />
+                          ) : (
+                            <Timer className="w-3 h-3" />
                           )}
                           {p.name}
                         </span>
@@ -797,7 +886,10 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                 </p>
               ) : (
                 <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {activeDevice.policies.map((p) => (
+                  {activeDevice.policies.map((p) => {
+                    const liveBadge =
+                      p.policy_type === 'watch_rest' ? formatWatchRestLiveBadge(p) : null
+                    return (
                     <div
                       key={p.id}
                       className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3"
@@ -808,10 +900,16 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium ${
                               p.policy_type === 'block'
                                 ? 'bg-rose-100 text-rose-700'
-                                : 'bg-indigo-100 text-indigo-700'
+                                : p.policy_type === 'qos'
+                                  ? 'bg-indigo-100 text-indigo-700'
+                                  : 'bg-teal-100 text-teal-800'
                             }`}
                           >
-                            {p.policy_type === 'block' ? '禁止上网' : '带宽限速'}
+                            {p.policy_type === 'block'
+                              ? '禁止上网'
+                              : p.policy_type === 'qos'
+                                ? '带宽限速'
+                                : '观影休息'}
                           </span>
                           <span className="text-sm font-medium text-slate-900">{p.name}</span>
                           <span
@@ -829,6 +927,13 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                           {p.policy_type === 'qos' &&
                             ` · 上传 ${p.upload_kbps} Kbps / 下载 ${p.download_kbps} Kbps`}
                         </p>
+                        {liveBadge && (
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium ${liveBadge.cls}`}
+                          >
+                            {liveBadge.text}
+                          </span>
+                        )}
                         {p.sync_error && (
                           <p className="text-[11px] text-rose-600 truncate max-w-md" title={p.sync_error}>
                             同步异常：{p.sync_error}
@@ -850,6 +955,15 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                             <Power className="w-3 h-3" />
                             {p.enabled ? '已启用' : '已暂停'}
                           </button>
+                          {p.policy_type === 'watch_rest' && (
+                            <button
+                              onClick={() => handleResetWatchRest(p)}
+                              title="重置观看/休息计时并立即恢复"
+                              className="p-1.5 rounded-lg bg-sky-100 text-sky-800 hover:bg-sky-200 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {p.sync_status !== 'synced' && (
                             <button
                               onClick={() => handleSyncPolicy(p)}
@@ -869,7 +983,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                         </div>
                       )}
                     </div>
-                  ))}
+                  )})}
                 </div>
               )}
             </div>
@@ -888,6 +1002,17 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     <div className="flex rounded-lg border border-slate-300 overflow-hidden text-xs">
                       <button
                         type="button"
+                        onClick={() => setPolicyType('watch_rest')}
+                        className={`flex-1 py-2 font-medium cursor-pointer ${
+                          policyType === 'watch_rest'
+                            ? 'bg-teal-600 text-white'
+                            : 'bg-white text-slate-600'
+                        }`}
+                      >
+                        观影休息（电视）
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setPolicyType('block')}
                         className={`flex-1 py-2 font-medium cursor-pointer ${
                           policyType === 'block'
@@ -895,7 +1020,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                             : 'bg-white text-slate-600'
                         }`}
                       >
-                        禁止上网（断网）
+                        时段断网
                       </button>
                       <button
                         type="button"
@@ -906,7 +1031,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                             : 'bg-white text-slate-600'
                         }`}
                       >
-                        流量限速（QoS）
+                        流量限速
                       </button>
                     </div>
                   </div>
@@ -919,12 +1044,127 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       value={policyName}
                       onChange={(e) => setPolicyName(e.target.value)}
                       placeholder={
-                        policyType === 'block' ? '例如：工作日夜间宵禁' : '例如：晚间学习限速'
+                        policyType === 'watch_rest'
+                          ? '例如：小米电视护眼模式'
+                          : policyType === 'block'
+                            ? '例如：工作日夜间宵禁'
+                            : '例如：晚间学习限速'
                       }
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                     />
                   </div>
                 </div>
+
+                {policyType === 'watch_rest' && (
+                  <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 font-medium text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={blockWorkdays}
+                          onChange={(e) => setBlockWorkdays(e.target.checked)}
+                          className="rounded border-slate-300 text-teal-600"
+                        />
+                        工作日全天禁止使用（可在「节假日与时间周期」自定义法定节假日/调休）
+                      </label>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-slate-700">节假日可用时间：</span>
+                        <button
+                          type="button"
+                          onClick={() => setHolidayAllDay(true)}
+                          className={`px-2.5 py-1 rounded-md border cursor-pointer ${
+                            holidayAllDay
+                              ? 'bg-teal-600 text-white border-teal-600'
+                              : 'bg-white text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          全天可用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHolidayAllDay(false)}
+                          className={`px-2.5 py-1 rounded-md border cursor-pointer ${
+                            !holidayAllDay
+                              ? 'bg-teal-600 text-white border-teal-600'
+                              : 'bg-white text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          指定时间段
+                        </button>
+                      </div>
+
+                      {!holidayAllDay && (
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] text-slate-500 mb-1">允许开始时间</label>
+                            <input
+                              type="time"
+                              value={holidayStart}
+                              onChange={(e) => setHolidayStart(e.target.value)}
+                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-500 mb-1">允许结束时间</label>
+                            <input
+                              type="time"
+                              value={holidayEnd}
+                              onChange={(e) => setHolidayEnd(e.target.value)}
+                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          单次可观看时长（分钟）
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={watchLimitMin}
+                          onChange={(e) => setWatchLimitMin(Number(e.target.value))}
+                          className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          强制休息 / 清零时长（分钟）
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={restDurationMin}
+                          onChange={(e) => setRestDurationMin(Number(e.target.value))}
+                          className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          活跃观看流量阈值 (KB/s)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={activeThresholdKBps}
+                          onChange={(e) => setActiveThresholdKBps(Number(e.target.value))}
+                          className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-teal-800 leading-relaxed">
+                      逻辑说明：累计观看满 {watchLimitMin} 分钟后自动断网休息 {restDurationMin}{' '}
+                      分钟；中途关机不足 {restDurationMin} 分钟再开将继续累加观看时长，关机达到或超过{' '}
+                      {restDurationMin} 分钟再开则观看时长自动清零从头计算。流量阈值用于区分电视播放视频与待机心跳（填 0 表示只要在线即计时）。
+                    </p>
+                  </div>
+                )}
 
                 {policyType === 'qos' && (
                   <div className="space-y-2">
@@ -977,7 +1217,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                   </div>
                 )}
 
-                {/* Time Schedule Selector */}
+                {/* Time Schedule Selector (for block / qos rules) */}
+                {policyType !== 'watch_rest' && (
                 <div className="space-y-2.5">
                   <label className="block text-xs font-medium text-slate-700">生效时间周期</label>
                   <div className="flex gap-2 text-xs">
@@ -1100,6 +1341,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     </div>
                   )}
                 </div>
+                )}
 
                 <div className="flex justify-end gap-2">
                   <button

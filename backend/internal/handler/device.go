@@ -68,9 +68,11 @@ func (h *DeviceHandler) DiscoverClients(c *gin.Context) {
 
 // List 查询受控设备列表（支持按 router_id 筛选，返回路由名称与关联规则列表）。
 func (h *DeviceHandler) List(c *gin.Context) {
-	query := h.db.Model(&domain.Device{}).Preload("Policies", func(db *gorm.DB) *gorm.DB {
-		return db.Order("id desc")
-	})
+	query := h.db.Model(&domain.Device{}).
+		Preload("Policies", func(db *gorm.DB) *gorm.DB {
+			return db.Order("id desc")
+		}).
+		Preload("Policies.WatchRestState")
 
 	if rid := strings.TrimSpace(c.Query("router_id")); rid != "" {
 		query = query.Where("router_id = ?", rid)
@@ -220,7 +222,7 @@ func (h *DeviceHandler) Delete(c *gin.Context) {
 				continue
 			}
 			switch p.PolicyType {
-			case "block":
+			case "block", "watch_rest":
 				_ = client.DeleteMacRule(c.Request.Context(), p.IkuaiRuleID)
 			case "qos":
 				_ = client.DeleteQoSMacRule(c.Request.Context(), p.IkuaiRuleID)
@@ -229,6 +231,9 @@ func (h *DeviceHandler) Delete(c *gin.Context) {
 	}
 
 	err := h.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("device_id = ?", device.ID).Delete(&domain.WatchRestState{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("device_id = ?", device.ID).Delete(&domain.ControlPolicy{}).Error; err != nil {
 			return err
 		}
