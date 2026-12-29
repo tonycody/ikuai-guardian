@@ -8,6 +8,7 @@ import { DashboardPage } from './pages/DashboardPage'
 import { RoutersPage } from './pages/RoutersPage'
 import { DevicesPage } from './pages/DevicesPage'
 import { SchedulesPage } from './pages/SchedulesPage'
+import { ActivitiesPage } from './pages/ActivitiesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
 
@@ -96,16 +97,7 @@ export function App() {
             }
           />
           <Route path="/schedules" element={<SchedulesPage user={user} />} />
-          <Route
-            path="/audit-logs"
-            element={
-              <PlaceholderPage
-                title="审计日志"
-                description="记录后台所有断网、限速、周期变更与爱快规则对账记录。"
-                endpoints={['GET /api/v1/audit-logs (本地 SQLite/PG 持久化)']}
-              />
-            }
-          />
+          <Route path="/audit-logs" element={<ActivitiesPage />} />
           <Route path="/settings" element={<SettingsPage user={user} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

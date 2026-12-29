@@ -674,6 +674,12 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                         {d.enabled ? '已启用' : '已停用'}
                       </button>
                     )}
+                    <Link
+                      to={`/audit-logs?device_id=${d.id}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg"
+                    >
+                      动态
+                    </Link>
                     <button
                       onClick={() => setActiveDevice(d)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"

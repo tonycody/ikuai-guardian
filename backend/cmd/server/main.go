@@ -45,6 +45,7 @@ func main() {
 	deviceH := handler.NewDeviceHandler(db, watchRestEngine)
 	policyH := handler.NewPolicyHandler(db, watchRestEngine)
 	holidayH := handler.NewHolidayHandler(db, holidaySyncer, watchRestEngine)
+	activityH := handler.NewActivityHandler(db)
 
 	api := r.Group("/api/v1")
 	{
@@ -63,6 +64,7 @@ func main() {
 			protected.GET("/devices", deviceH.List)
 			protected.GET("/devices/:id/policies", policyH.ListByDevice)
 			protected.GET("/holidays", holidayH.List)
+			protected.GET("/activities", activityH.List)
 
 			operator := protected.Group("")
 			operator.Use(middleware.RequireRoles(domain.RoleSuperAdmin, domain.RoleParent))

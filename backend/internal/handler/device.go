@@ -172,6 +172,10 @@ func (h *DeviceHandler) Create(c *gin.Context) {
 	}
 	device.RouterName = router.Name
 	device.Policies = []domain.ControlPolicy{}
+	rid := device.RouterID
+	did := device.ID
+	recordOperation(h.db, c, &rid, &did, device.Alias, "device.create", "device", strconv.FormatUint(uint64(device.ID), 10),
+		fmt.Sprintf("在路由「%s」下添加控制设备「%s」(%s)", router.Name, device.Alias, device.MAC))
 	OK(c, device)
 }
 
@@ -208,6 +212,10 @@ func (h *DeviceHandler) Update(c *gin.Context) {
 		Err(c, http.StatusInternalServerError, "更新设备信息失败")
 		return
 	}
+	rid := device.RouterID
+	did := device.ID
+	recordOperation(h.db, c, &rid, &did, device.Alias, "device.update", "device", strconv.FormatUint(uint64(device.ID), 10),
+		fmt.Sprintf("修改控制设备「%s」(%s) 信息", device.Alias, device.MAC))
 	OK(c, device)
 }
 
@@ -311,6 +319,16 @@ func (h *DeviceHandler) Toggle(c *gin.Context) {
 	if hasRouter {
 		device.RouterName = router.Name
 	}
+
+	rid := device.RouterID
+	did := device.ID
+	act := "device.disable"
+	desc := fmt.Sprintf("停用控制设备「%s」(%s)，规则已失效且设备不再受控", device.Alias, device.MAC)
+	if device.Enabled {
+		act = "device.enable"
+		desc = fmt.Sprintf("启用控制设备「%s」(%s)，其配置的规则已实时生效", device.Alias, device.MAC)
+	}
+	recordOperation(h.db, c, &rid, &did, device.Alias, act, "device", strconv.FormatUint(uint64(device.ID), 10), desc)
 
 	OK(c, device)
 }

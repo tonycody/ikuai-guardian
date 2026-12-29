@@ -189,6 +189,9 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 			h.engine.Tick(c.Request.Context())
 		}
 		_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error
+		rid, did := device.RouterID, device.ID
+		recordOperation(h.db, c, &rid, &did, device.Alias, "policy.create", "policy", fmt.Sprintf("%d", policy.ID),
+			fmt.Sprintf("为设备「%s」创建观影休息规则「%s」", device.Alias, policy.Name))
 		OK(c, policy)
 		return
 	}
@@ -197,12 +200,18 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 		policy.SyncStatus = "pending"
 		policy.SyncError = "设备当前已停用，启用设备后规则将实时生效"
 		_ = h.db.Save(&policy).Error
+		rid, did := device.RouterID, device.ID
+		recordOperation(h.db, c, &rid, &did, device.Alias, "policy.create", "policy", fmt.Sprintf("%d", policy.ID),
+			fmt.Sprintf("为设备「%s」创建规则「%s」(%s)", device.Alias, policy.Name, policy.PolicyType))
 		OK(c, policy)
 		return
 	}
 
 	h.syncPolicyToRouter(c.Request.Context(), &device, &policy)
 	_ = h.db.Save(&policy).Error
+	rid, did := device.RouterID, device.ID
+	recordOperation(h.db, c, &rid, &did, device.Alias, "policy.create", "policy", fmt.Sprintf("%d", policy.ID),
+		fmt.Sprintf("为设备「%s」创建规则「%s」(%s)", device.Alias, policy.Name, policy.PolicyType))
 	OK(c, policy)
 }
 
@@ -269,6 +278,14 @@ func (h *PolicyHandler) Toggle(c *gin.Context) {
 		h.engine.Tick(c.Request.Context())
 	}
 	_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error
+	rid, did := policy.RouterID, policy.DeviceID
+	act := "policy.disable"
+	desc := fmt.Sprintf("暂停设备「%s」的规则「%s」", device.Alias, policy.Name)
+	if policy.Enabled {
+		act = "policy.enable"
+		desc = fmt.Sprintf("启用设备「%s」的规则「%s」", device.Alias, policy.Name)
+	}
+	recordOperation(h.db, c, &rid, &did, device.Alias, act, "policy", fmt.Sprintf("%d", policy.ID), desc)
 	OK(c, policy)
 }
 
@@ -295,6 +312,11 @@ func (h *PolicyHandler) ResetWatchRestState(c *gin.Context) {
 		h.engine.Tick(c.Request.Context())
 	}
 	_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error
+	var dev domain.Device
+	_ = h.db.First(&dev, policy.DeviceID).Error
+	rid, did := policy.RouterID, policy.DeviceID
+	recordOperation(h.db, c, &rid, &did, dev.Alias, "policy.reset", "policy", fmt.Sprintf("%d", policy.ID),
+		fmt.Sprintf("手动重置设备「%s」规则「%s」的观看/休息计时", dev.Alias, policy.Name))
 	OK(c, policy)
 }
 
@@ -361,6 +383,11 @@ func (h *PolicyHandler) Delete(c *gin.Context) {
 		Err(c, http.StatusInternalServerError, "删除规则失败")
 		return
 	}
+	var dev domain.Device
+	_ = h.db.First(&dev, policy.DeviceID).Error
+	rid, did := policy.RouterID, policy.DeviceID
+	recordOperation(h.db, c, &rid, &did, dev.Alias, "policy.delete", "policy", fmt.Sprintf("%d", policy.ID),
+		fmt.Sprintf("删除设备「%s」的规则「%s」(%s)", dev.Alias, policy.Name, policy.PolicyType))
 	OK(c, gin.H{"deleted_id": policy.ID})
 }
 

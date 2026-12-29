@@ -26,7 +26,7 @@ const primaryNavItems = [
   { to: '/devices', label: '设备管理', icon: Laptop },
   { to: '/profiles', label: '家庭成员', icon: Users },
   { to: '/schedules', label: '时间周期与策略', icon: Clock },
-  { to: '/audit-logs', label: '审计日志', icon: FileText },
+  { to: '/audit-logs', label: '行为动态', icon: FileText },
 ]
 
 const systemNavItems = [

@@ -106,6 +106,9 @@ func (h *RouterHandler) Create(c *gin.Context) {
 	}
 
 	router.HasToken = true
+	rid := router.ID
+	recordOperation(h.db, c, &rid, nil, "", "router.create", "router", strconv.FormatUint(uint64(router.ID), 10),
+		fmt.Sprintf("添加爱快路由器「%s」(%s)", router.Name, router.BaseURL))
 	OK(c, router)
 }
 
@@ -158,6 +161,9 @@ func (h *RouterHandler) Update(c *gin.Context) {
 		return
 	}
 	router.HasToken = router.Token != ""
+	rid := router.ID
+	recordOperation(h.db, c, &rid, nil, "", "router.update", "router", strconv.FormatUint(uint64(router.ID), 10),
+		fmt.Sprintf("修改爱快路由器「%s」(%s)", router.Name, router.BaseURL))
 	OK(c, router)
 }
 
@@ -290,6 +296,9 @@ func (h *RouterHandler) SetDefault(c *gin.Context) {
 
 	router.IsDefault = true
 	router.HasToken = router.Token != ""
+	rid := router.ID
+	recordOperation(h.db, c, &rid, nil, "", "router.update", "router", strconv.FormatUint(uint64(router.ID), 10),
+		fmt.Sprintf("修改爱快路由器「%s」(%s)", router.Name, router.BaseURL))
 	OK(c, router)
 }
 

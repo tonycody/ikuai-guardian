@@ -142,3 +142,21 @@ export interface ManagedDevice {
   is_online: boolean
   policies?: ControlPolicy[]
 }
+
+export interface ActivityLog {
+  id: number
+  category: 'operation' | 'execution'
+  user_id: number
+  username: string
+  router_id?: number
+  device_id?: number
+  device_name?: string
+  action: string
+  target_type: string
+  target_id: string
+  detail: string
+  next_trigger_at?: string
+  next_trigger_desc?: string
+  status: string
+  created_at: string
+}

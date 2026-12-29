@@ -138,13 +138,19 @@ type ControlPolicy struct {
 }
 
 type AuditLog struct {
-	ID         uint      `gorm:"primaryKey" json:"id"`
-	UserID     uint      `gorm:"index" json:"user_id"`
-	Username   string    `gorm:"size:64" json:"username"`
-	Action     string    `gorm:"size:64;not null" json:"action"`
-	TargetType string    `gorm:"size:64" json:"target_type"`
-	TargetID   string    `gorm:"size:64" json:"target_id"`
-	Detail     string    `gorm:"type:text" json:"detail"`
-	Status     string    `gorm:"size:32;not null;default:success" json:"status"`
-	CreatedAt  time.Time `gorm:"index" json:"created_at"`
+	ID              uint       `gorm:"primaryKey" json:"id"`
+	Category        string     `gorm:"size:32;index;not null;default:operation" json:"category"` // operation | execution
+	UserID          uint       `gorm:"index" json:"user_id"`
+	Username        string     `gorm:"size:64" json:"username"`
+	RouterID        *uint      `gorm:"index" json:"router_id,omitempty"`
+	DeviceID        *uint      `gorm:"index" json:"device_id,omitempty"`
+	DeviceName      string     `gorm:"size:128" json:"device_name,omitempty"`
+	Action          string     `gorm:"size:64;index;not null" json:"action"`
+	TargetType      string     `gorm:"size:64" json:"target_type"`
+	TargetID        string     `gorm:"size:64" json:"target_id"`
+	Detail          string     `gorm:"type:text" json:"detail"`
+	NextTriggerAt   *time.Time `json:"next_trigger_at,omitempty"`
+	NextTriggerDesc string     `gorm:"size:255" json:"next_trigger_desc,omitempty"`
+	Status          string     `gorm:"size:32;not null;default:success" json:"status"`
+	CreatedAt       time.Time  `gorm:"index" json:"created_at"`
 }

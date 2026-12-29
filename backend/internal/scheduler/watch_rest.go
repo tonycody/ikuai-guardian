@@ -246,7 +246,7 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 
 		for i := range rPolicies {
 			p := &rPolicies[i]
-			e.evaluateSingle(ctx, client, p, onlineMap, listErr, now, isHoliday)
+			e.evaluateSingle(ctx, client, p, onlineMap, listErr, now, isHoliday, overrides)
 		}
 	}
 }
@@ -259,6 +259,7 @@ func (e *WatchRestEngine) evaluateSingle(
 	listErr error,
 	now time.Time,
 	isHoliday bool,
+	overrides map[string]string,
 ) {
 	var device domain.Device
 	if err := e.db.First(&device, p.DeviceID).Error; err != nil {
@@ -275,13 +276,16 @@ func (e *WatchRestEngine) evaluateSingle(
 	}
 
 	var state domain.WatchRestState
+	isNewState := false
 	if err := e.db.Where("policy_id = ?", p.ID).First(&state).Error; err != nil {
+		isNewState = true
 		state = domain.WatchRestState{
 			PolicyID: p.ID,
 			DeviceID: device.ID,
 			State:    "idle",
 		}
 	}
+	prevState := state.State
 
 	isActive := false
 	var trafficBps int64
@@ -305,6 +309,122 @@ func (e *WatchRestEngine) evaluateSingle(
 
 	// 同步到爱快 4.0 MAC 控制规则（全天规则，通过 enabled=yes/no 精准控制通断）
 	e.enforceOnRouter(ctx, client, &device, p, shouldBlock)
+
+	// 发生关键状态切换（或首次进入阻断）时，记录规则执行动态及下次触发时间
+	if prevState != state.State || (isNewState && state.State == "blocked_window") {
+		e.recordExecutionEvent(&device, p, cfg, prevState, &state, now, overrides)
+	}
+}
+
+func (e *WatchRestEngine) recordExecutionEvent(
+	device *domain.Device,
+	p *domain.ControlPolicy,
+	cfg domain.WatchRestConfig,
+	prevState string,
+	state *domain.WatchRestState,
+	now time.Time,
+	overrides map[string]string,
+) {
+	var (
+		action   string
+		detail   string
+		nextAt   *time.Time
+		nextDesc string
+	)
+
+	switch state.State {
+	case "resting":
+		action = "rule.rest_start"
+		detail = fmt.Sprintf("「%s」累计观看满 %d 分钟，已自动断网进入 %d 分钟强制休息", device.Alias, cfg.WatchLimitMin, cfg.RestDurationMin)
+		nextAt = state.RestUntil
+		if nextAt != nil {
+			nextDesc = fmt.Sprintf("预计 %s 结束强制休息并自动恢复上网", nextAt.Format("15:04:05"))
+		}
+	case "blocked_window":
+		action = "rule.block_window"
+		detail = fmt.Sprintf("「%s」当前处于工作日或非允许时间段，已自动断网", device.Alias)
+		nextAt = nextAllowedWindowStart(now, cfg, overrides)
+		if nextAt != nil {
+			nextDesc = fmt.Sprintf("预计 %s 进入允许时段并恢复放行", nextAt.Format("2006-01-02 15:04"))
+		}
+	case "idle":
+		if prevState == "resting" {
+			action = "rule.rest_end"
+			detail = fmt.Sprintf("「%s」强制休息已满 %d 分钟，已自动恢复上网", device.Alias, cfg.RestDurationMin)
+			nextAt, nextDesc = nextWindowEndHint(now, cfg)
+		} else if prevState == "blocked_window" {
+			action = "rule.allow_window"
+			detail = fmt.Sprintf("「%s」进入允许使用时段，已自动恢复放行", device.Alias)
+			nextAt, nextDesc = nextWindowEndHint(now, cfg)
+		} else if prevState == "paused" {
+			action = "rule.watch_reset"
+			detail = fmt.Sprintf("「%s」关闭/待机已满 %d 分钟，累计观看时长已清零重置", device.Alias, cfg.RestDurationMin)
+			nextDesc = "下次打开观看将从 0 分钟重新计时"
+		} else {
+			return
+		}
+	default:
+		return
+	}
+
+	rid := device.RouterID
+	did := device.ID
+	_ = e.db.Create(&domain.AuditLog{
+		Category:        "execution",
+		Username:        "system",
+		RouterID:        &rid,
+		DeviceID:        &did,
+		DeviceName:      device.Alias,
+		Action:          action,
+		TargetType:      "policy",
+		TargetID:        fmt.Sprintf("%d", p.ID),
+		Detail:          detail,
+		NextTriggerAt:   nextAt,
+		NextTriggerDesc: nextDesc,
+		Status:          p.SyncStatus,
+	}).Error
+}
+
+func nextAllowedWindowStart(now time.Time, cfg domain.WatchRestConfig, overrides map[string]string) *time.Time {
+	startHHMM := "00:00"
+	if !cfg.HolidayAllDay && strings.TrimSpace(cfg.HolidayStart) != "" {
+		startHHMM = strings.TrimSpace(cfg.HolidayStart)
+	}
+	var sh, sm int
+	_, _ = fmt.Sscanf(startHHMM, "%d:%d", &sh, &sm)
+
+	for offset := 0; offset <= 14; offset++ {
+		day := now.AddDate(0, 0, offset)
+		isHol := IsHoliday(day, overrides)
+		if !isHol && cfg.BlockWorkdays {
+			continue
+		}
+		candidate := time.Date(day.Year(), day.Month(), day.Day(), sh, sm, 0, 0, day.Location())
+		if candidate.After(now) {
+			return &candidate
+		}
+	}
+	return nil
+}
+
+func nextWindowEndHint(now time.Time, cfg domain.WatchRestConfig) (*time.Time, string) {
+	if !cfg.HolidayAllDay && strings.TrimSpace(cfg.HolidayEnd) != "" {
+		var eh, em int
+		if _, err := fmt.Sscanf(strings.TrimSpace(cfg.HolidayEnd), "%d:%d", &eh, &em); err == nil {
+			endT := time.Date(now.Year(), now.Month(), now.Day(), eh, em, 0, 0, now.Location())
+			if endT.After(now) {
+				desc := fmt.Sprintf("预计今日 %s 结束允许时段并断网", endT.Format("15:04"))
+				if cfg.WatchLimitMin > 0 {
+					desc = fmt.Sprintf("观看满 %d 分钟触发休息；%s", cfg.WatchLimitMin, desc)
+				}
+				return &endT, desc
+			}
+		}
+	}
+	if cfg.WatchLimitMin > 0 {
+		return nil, fmt.Sprintf("累计观看满 %d 分钟后自动触发 %d 分钟强制休息", cfg.WatchLimitMin, cfg.RestDurationMin)
+	}
+	return nil, ""
 }
 
 func (e *WatchRestEngine) enforceOnRouter(

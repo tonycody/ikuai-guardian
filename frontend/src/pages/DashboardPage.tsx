@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Activity, Laptop, Clock, Router, ArrowRight } from 'lucide-react'
-import { apiRequest, HealthInfo, ManagedDevice, RouterConfig, UserInfo } from '../lib/api'
+import { ActivityLog, apiRequest, HealthInfo, ManagedDevice, RouterConfig, UserInfo } from '../lib/api'
 
 export function DashboardPage({ user }: { user: UserInfo }) {
   const [health, setHealth] = useState<HealthInfo | null>(null)
   const [routers, setRouters] = useState<RouterConfig[]>([])
   const [devices, setDevices] = useState<ManagedDevice[]>([])
+  const [activities, setActivities] = useState<ActivityLog[]>([])
 
   useEffect(() => {
     apiRequest<HealthInfo>('/health').then(setHealth).catch(() => null)
     apiRequest<RouterConfig[]>('/routers').then(setRouters).catch(() => [])
     apiRequest<ManagedDevice[]>('/devices').then(setDevices).catch(() => [])
+    apiRequest<ActivityLog[]>('/activities?limit=6').then(setActivities).catch(() => [])
   }, [])
 
   const onlineRouters = routers.filter((r) => r.status === 'online').length
@@ -96,12 +98,55 @@ export function DashboardPage({ user }: { user: UserInfo }) {
             <div>
               <p className="font-medium text-slate-900 text-sm">2. 同步设备并开启家长控制</p>
               <p className="text-xs text-slate-500 mt-1">
-                后续将在此实现设备选择、一键断网、QoS 限速与多周期策略
+                按「路由 + 设备」维度纳管终端，配置断网、QoS 限速与观影休息策略
               </p>
             </div>
             <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
           </Link>
         </div>
+      </div>
+
+      {/* Recent Activities Feed */}
+      <div className="bg-white rounded-xl border border-slate-200 p-6">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-semibold text-slate-900">最近行为动态</h2>
+          <Link
+            to="/audit-logs"
+            className="text-xs font-medium text-emerald-600 hover:text-emerald-700 inline-flex items-center gap-1"
+          >
+            查看全部 <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+        {activities.length === 0 ? (
+          <p className="text-sm text-slate-400 py-4 text-center">暂无行为动态记录</p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {activities.map((a) => (
+              <div key={a.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[11px] font-medium shrink-0 ${
+                        a.category === 'execution'
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {a.category === 'execution' ? '规则执行' : '配置变更'}
+                    </span>
+                    <p className="text-sm text-slate-800 truncate">{a.detail}</p>
+                  </div>
+                  {a.next_trigger_desc && (
+                    <p className="text-xs text-teal-700 mt-1">下次触发：{a.next_trigger_desc}</p>
+                  )}
+                </div>
+                <span className="text-xs text-slate-400 font-mono shrink-0">
+                  {new Date(a.created_at).toLocaleString()}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )
