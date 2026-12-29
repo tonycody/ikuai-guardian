@@ -1086,11 +1086,11 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                           </span>
                           {p.ikuai_tagname && activeDevice.router_base_url && (
                             <a
-                              href={`${activeDevice.router_base_url}/#/security/mac`}
+                              href={`${activeDevice.router_base_url}/#/macAccessControl`}
                               target="_blank"
                               rel="noopener noreferrer"
                               title={`点击跳转到爱快管理后台查看规则 ${p.ikuai_tagname}`}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
                             >
                               {p.ikuai_tagname}
                               <ExternalLink className="w-3 h-3" />
@@ -1177,24 +1177,24 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                 className="border-t border-slate-200 pt-4 space-y-4"
               >
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-slate-800">
+                  <h3 className="text-base font-semibold text-slate-800">
                     {editingPolicy ? `修改规则：${editingPolicy.name}` : '新增管控规则'}
                   </h3>
                   {editingPolicy && (
                     <button
                       type="button"
                       onClick={resetPolicyForm}
-                      className="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                      className="text-sm text-slate-500 hover:text-slate-800 underline cursor-pointer"
                     >
                       取消修改，切换为新增
                     </button>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">控制模式</label>
-                    <div className="flex rounded-lg border border-slate-300 overflow-hidden text-xs">
+                    <label className="block text-sm font-medium text-slate-700 mb-1.5">控制模式</label>
+                    <div className="flex rounded-lg border border-slate-300 overflow-hidden text-sm">
                       <button
                         type="button"
                         onClick={() => {
@@ -1202,10 +1202,10 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                           setWrStartTime('07:00')
                           setWrEndTime('21:00')
                         }}
-                        className={`flex-1 py-2 font-medium cursor-pointer ${
+                        className={`flex-1 py-2 px-2 font-medium cursor-pointer ${
                           actionMode === 'allow'
                             ? 'bg-teal-600 text-white'
-                            : 'bg-white text-slate-600'
+                            : 'bg-white text-slate-600 hover:bg-slate-50'
                         }`}
                       >
                         允许上网（默认断网）
@@ -1217,10 +1217,10 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                           setWrStartTime('22:00')
                           setWrEndTime('07:00')
                         }}
-                        className={`flex-1 py-2 font-medium cursor-pointer ${
+                        className={`flex-1 py-2 px-2 font-medium cursor-pointer ${
                           actionMode === 'block'
                             ? 'bg-rose-600 text-white'
-                            : 'bg-white text-slate-600'
+                            : 'bg-white text-slate-600 hover:bg-slate-50'
                         }`}
                       >
                         禁止上网（默认有网）
@@ -1228,7 +1228,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-sm font-medium text-slate-700 mb-1.5">
                       规则名称（可选）
                     </label>
                     <input
@@ -1238,78 +1238,78 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       placeholder={
                         actionMode === 'allow' ? '例如：节假日限时上网' : '例如：工作日夜间断网'
                       }
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                     />
                   </div>
                 </div>
 
                 <div
-                  className={`rounded-xl border p-4 space-y-3.5 text-xs ${
+                  className={`rounded-xl border p-4 space-y-4 text-sm ${
                     actionMode === 'allow'
                       ? 'border-teal-200 bg-teal-50/40'
                       : 'border-rose-200 bg-rose-50/40'
                   }`}
                 >
-                  <p className="text-[11px] text-slate-600">
+                  <p className="text-xs text-slate-600 leading-relaxed">
                     {actionMode === 'allow'
                       ? '当前为「允许上网模式」：设备默认保持断网，仅在下方勾选的日期与时段内允许上网。'
                       : '当前为「禁止上网模式」：设备默认保持有网，仅在下方勾选的日期与时段内禁止上网（支持跨午夜如 22:00 ~ 07:00）。'}
                   </p>
 
                   {/* 1. 日期范围 */}
-                  <div className="space-y-2 pt-1 border-t border-slate-200/70">
-                    <label className="block font-semibold text-slate-800">
+                  <div className="space-y-2.5 pt-2 border-t border-slate-200/70">
+                    <label className="block text-sm font-semibold text-slate-800">
                       1. 适用日期（可多选，自动对接中国法定节假日与调休表）
                     </label>
-                    <div className="flex flex-wrap items-center gap-4">
-                      <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+                    <div className="flex flex-wrap items-center gap-5">
+                      <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={wrApplyWorkday}
                           onChange={(e) => setWrApplyWorkday(e.target.checked)}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                         />
                         工作日
                       </label>
-                      <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+                      <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={wrApplyHoliday}
                           onChange={(e) => setWrApplyHoliday(e.target.checked)}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                         />
                         节假日
                       </label>
-                      <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+                      <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={wrApplyCustomRange}
                           onChange={(e) => setWrApplyCustomRange(e.target.checked)}
-                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                         />
                         自定义日期区间
                       </label>
                     </div>
                     {wrApplyCustomRange && (
-                      <div className="grid grid-cols-2 gap-3 pt-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                         <div>
-                          <label className="block text-[11px] text-slate-500 mb-1">开始日期</label>
+                          <label className="block text-sm text-slate-600 mb-1">开始日期</label>
                           <input
                             type="date"
                             required
                             value={wrDateStart}
                             onChange={(e) => setWrDateStart(e.target.value)}
-                            className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] text-slate-500 mb-1">结束日期</label>
+                          <label className="block text-sm text-slate-600 mb-1">结束日期</label>
                           <input
                             type="date"
                             required
                             value={wrDateEnd}
                             onChange={(e) => setWrDateEnd(e.target.value)}
-                            className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
                           />
                         </div>
                       </div>
@@ -1317,18 +1317,18 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                   </div>
 
                   {/* 2. 当天时段 */}
-                  <div className="space-y-2 pt-2 border-t border-slate-200/70">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-slate-800">
+                  <div className="space-y-2.5 pt-2.5 border-t border-slate-200/70">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-sm font-semibold text-slate-800">
                         2. {actionMode === 'allow' ? '允许上网时段' : '禁止上网时段'}：
                       </span>
                       <button
                         type="button"
                         onClick={() => setWrAllDay(true)}
-                        className={`px-3 py-1 rounded-md border font-medium cursor-pointer ${
+                        className={`px-3.5 py-1.5 rounded-lg border text-sm font-medium cursor-pointer ${
                           wrAllDay
                             ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-600 border-slate-300'
+                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
                         }`}
                       >
                         全天
@@ -1336,33 +1336,33 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       <button
                         type="button"
                         onClick={() => setWrAllDay(false)}
-                        className={`px-3 py-1 rounded-md border font-medium cursor-pointer ${
+                        className={`px-3.5 py-1.5 rounded-lg border text-sm font-medium cursor-pointer ${
                           !wrAllDay
                             ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-600 border-slate-300'
+                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
                         }`}
                       >
                         指定时间段
                       </button>
                     </div>
                     {!wrAllDay && (
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-[11px] text-slate-500 mb-1">开始时间</label>
+                          <label className="block text-sm text-slate-600 mb-1">开始时间</label>
                           <input
                             type="time"
                             value={wrStartTime}
                             onChange={(e) => setWrStartTime(e.target.value)}
-                            className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] text-slate-500 mb-1">结束时间</label>
+                          <label className="block text-sm text-slate-600 mb-1">结束时间</label>
                           <input
                             type="time"
                             value={wrEndTime}
                             onChange={(e) => setWrEndTime(e.target.value)}
-                            className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
                           />
                         </div>
                       </div>
@@ -1370,13 +1370,13 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                   </div>
 
                   {/* 3. 使用计时循环（默认关闭，按需开启） */}
-                  <div className="space-y-2.5 pt-2 border-t border-slate-200/70">
-                    <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer select-none">
+                  <div className="space-y-3 pt-2.5 border-t border-slate-200/70">
+                    <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800 cursor-pointer select-none">
                       <input
                         type="checkbox"
                         checked={cycleEnabled}
                         onChange={(e) => setCycleEnabled(e.target.checked)}
-                        className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                       />
                       3. 开启使用计时循环（可选，允许上网期间自动执行「用满休息」）
                     </label>
@@ -1385,7 +1385,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       <>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           <div>
-                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                            <label className="block text-sm font-medium text-slate-700 mb-1">
                               单次可用时长（分钟）
                             </label>
                             <input
@@ -1393,23 +1393,23 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                               min={1}
                               value={watchLimitMin}
                               onChange={(e) => setWatchLimitMin(Number(e.target.value))}
-                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                              className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                              强制休息 / 离线清零（分钟）
+                            <label className="block text-sm font-medium text-slate-700 mb-1">
+                              强制休息 / 清零（分钟）
                             </label>
                             <input
                               type="number"
                               min={1}
                               value={restDurationMin}
                               onChange={(e) => setRestDurationMin(Number(e.target.value))}
-                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                              className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                            <label className="block text-sm font-medium text-slate-700 mb-1">
                               活跃流量阈值 (KB/s)
                             </label>
                             <input
@@ -1417,11 +1417,11 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                               min={0}
                               value={activeThresholdKBps}
                               onChange={(e) => setActiveThresholdKBps(Number(e.target.value))}
-                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-mono"
+                              className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
                             />
                           </div>
                         </div>
-                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                        <p className="text-xs text-slate-600 leading-relaxed">
                           累计活跃使用满 {watchLimitMin} 分钟后自动断网休息 {restDurationMin}{' '}
                           分钟；中途离线不足 {restDurationMin} 分钟继续累加，离线满 {restDurationMin}{' '}
                           分钟则从头重新计时。流量阈值用于区分活跃使用与待机心跳（填 0 表示只要在线即计时）。
@@ -1430,8 +1430,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     )}
                   </div>
                   {/* 4. 爱快 4.0 配置与触发原理实时预览 */}
-                  <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 space-y-1.5 text-[11px] text-slate-700 leading-relaxed">
-                    <p className="font-semibold text-sky-700">
+                  <div className="rounded-lg border border-sky-200 bg-sky-50 p-3.5 space-y-1.5 text-xs text-slate-700 leading-relaxed">
+                    <p className="text-sm font-semibold text-sky-700">
                       爱快 4.0 配置与触发原理预览
                     </p>
                     <p>
@@ -1493,12 +1493,12 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-2">
+                <div className="flex justify-end gap-2.5 pt-1">
                   {editingPolicy && (
                     <button
                       type="button"
                       onClick={resetPolicyForm}
-                      className="px-4 py-2 text-slate-600 hover:bg-slate-100 text-xs font-medium rounded-lg cursor-pointer"
+                      className="px-4 py-2 text-slate-600 hover:bg-slate-100 text-sm font-medium rounded-lg cursor-pointer"
                     >
                       取消
                     </button>
@@ -1506,7 +1506,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                   <button
                     type="submit"
                     disabled={savingPolicy}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-medium rounded-lg cursor-pointer"
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-medium rounded-lg cursor-pointer"
                   >
                     {savingPolicy
                       ? '正在保存并同步...'

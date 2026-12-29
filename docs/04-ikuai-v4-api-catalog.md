@@ -319,4 +319,4 @@
    - `comment` 不允许包含空格、`[`、`]`、`=` 等符号（如 `ig_managed_p3`），否则返回 `2005: Invalid characters`。
 3. **MAC 过滤模式检查**：`GET /api/v4.0/security/mac-mode` 返回 `acl_mac`（`0`=黑名单，`1`=白名单）；本系统在测试连通时自动检测并在白名单模式下向用户发出告警。
 4. **规则启停与逆向清理**：`PATCH /api/v4.0/security/mac-rules/{id}`（`{"enabled":"yes"|"no"}`）与 `DELETE /api/v4.0/security/mac-rules/{id}` 实机工作正常，配合 `ig_` 前缀可安全实现无残留逆向清理。
-5. **爱快后台快捷跳转**：MAC 访问控制页面路径为 `<router_base_url>/#/security/mac`，前端规则卡片已支持一键直达。
+5. **爱快后台快捷跳转**：MAC 访问控制页面路径为 `<router_base_url>/#/macAccessControl`，前端规则卡片已支持一键直达。
