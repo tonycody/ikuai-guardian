@@ -40,6 +40,9 @@ func (h *ActivityHandler) List(c *gin.Context) {
 	if tt := strings.TrimSpace(c.Query("target_type")); tt != "" && tt != "all" {
 		query = query.Where("target_type = ?", tt)
 	}
+	if tid := strings.TrimSpace(c.Query("target_id")); tid != "" {
+		query = query.Where("target_id = ?", tid)
+	}
 	if st := strings.TrimSpace(c.Query("status")); st != "" && st != "all" {
 		query = query.Where("status = ?", st)
 	}

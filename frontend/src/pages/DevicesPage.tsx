@@ -20,8 +20,10 @@ import {
   X,
   Power,
   Clock,
+  Activity,
 } from 'lucide-react'
 import {
+  ActivityLog,
   apiRequest,
   ControlPolicy,
   DiscoveredClient,
@@ -193,7 +195,66 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [activeThresholdKBps, setActiveThresholdKBps] = useState(50)
   const [savingPolicy, setSavingPolicy] = useState(false)
 
+  // Activity Modal (查看单个设备或单条规则的动态，不离开当前页)
+  const [activityTarget, setActivityTarget] = useState<{
+    title: string
+    subtitle: string
+    deviceId: number
+    policyId?: number
+  } | null>(null)
+  const [activityCategory, setActivityCategory] = useState<'all' | 'execution' | 'operation'>('all')
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([])
+  const [loadingActivity, setLoadingActivity] = useState(false)
+
   const canManage = user.role === 'super_admin' || user.role === 'parent'
+
+  const fetchActivityLogs = async (
+    target: { deviceId: number; policyId?: number },
+    category: 'all' | 'execution' | 'operation',
+  ) => {
+    setLoadingActivity(true)
+    try {
+      const params = new URLSearchParams()
+      params.set('device_id', String(target.deviceId))
+      params.set('limit', '80')
+      if (target.policyId) {
+        params.set('target_type', 'policy')
+        params.set('target_id', String(target.policyId))
+      }
+      if (category !== 'all') {
+        params.set('category', category)
+      }
+      const list = await apiRequest<ActivityLog[]>(`/activities?${params.toString()}`)
+      setActivityLogs(list || [])
+    } catch {
+      setActivityLogs([])
+    } finally {
+      setLoadingActivity(false)
+    }
+  }
+
+  const openDeviceActivityModal = (d: ManagedDevice) => {
+    const target = {
+      title: `设备动态：${d.alias}`,
+      subtitle: `${d.router_name || `路由 #${d.router_id}`} · ${d.mac}`,
+      deviceId: d.id,
+    }
+    setActivityTarget(target)
+    setActivityCategory('all')
+    fetchActivityLogs(target, 'all')
+  }
+
+  const openPolicyActivityModal = (d: ManagedDevice, p: ControlPolicy) => {
+    const target = {
+      title: `规则动态：${p.name}`,
+      subtitle: `${d.alias} (${d.mac})${p.ikuai_tagname ? ` · ${p.ikuai_tagname}` : ''}`,
+      deviceId: d.id,
+      policyId: p.id,
+    }
+    setActivityTarget(target)
+    setActivityCategory('all')
+    fetchActivityLogs(target, 'all')
+  }
 
   const loadAll = async (silent = false) => {
     if (!silent) setLoading(true)
@@ -735,12 +796,14 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                         {d.enabled ? '已启用' : '已停用'}
                       </button>
                     )}
-                    <Link
-                      to={`/audit-logs?device_id=${d.id}`}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg"
+                    <button
+                      type="button"
+                      onClick={() => openDeviceActivityModal(d)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg cursor-pointer"
                     >
+                      <Activity className="w-3.5 h-3.5" />
                       动态
-                    </Link>
+                    </button>
                     {canManage && (
                       <button
                         onClick={() => openCreatePolicyModal(d)}
@@ -892,6 +955,15 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                               </button>
 
                               <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openPolicyActivityModal(d, p)}
+                                  title="查看此规则的执行与操作动态"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                >
+                                  <Activity className="w-3 h-3" />
+                                  动态
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => openEditPolicyModal(d, p)}
@@ -1527,6 +1599,108 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                   </button>
                 </div>
               </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 3: Scoped Activity Modal (设备动态 / 规则动态弹窗，不跳转页面) */}
+      {activityTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+          onClick={() => setActivityTarget(null)}
+        >
+          <div
+            className="w-full max-w-2xl bg-white rounded-2xl shadow-xl border border-slate-200 p-6 my-8 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-900">{activityTarget.title}</h2>
+                <p className="text-xs text-slate-500 font-mono mt-0.5">{activityTarget.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivityTarget(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                {[
+                  { key: 'all' as const, label: '全部动态' },
+                  { key: 'execution' as const, label: '规则执行' },
+                  { key: 'operation' as const, label: '后台操作' },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => {
+                      setActivityCategory(tab.key)
+                      fetchActivityLogs(activityTarget, tab.key)
+                    }}
+                    className={`px-3 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                      activityCategory === tab.key
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={loadingActivity}
+                onClick={() => fetchActivityLogs(activityTarget, activityCategory)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingActivity ? 'animate-spin' : ''}`} />
+                刷新
+              </button>
+            </div>
+
+            <div className="max-h-[60vh] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+              {loadingActivity ? (
+                <div className="p-8 text-center text-sm text-slate-500">正在加载动态...</div>
+              ) : activityLogs.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-400">暂无相关行为动态记录</div>
+              ) : (
+                activityLogs.map((log) => (
+                  <div key={log.id} className="p-3.5 space-y-1.5 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded text-xs font-medium ${
+                            log.category === 'execution'
+                              ? 'bg-sky-50 text-sky-700 border border-sky-200'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {log.category === 'execution' ? '规则执行' : '后台操作'}
+                        </span>
+                        <span className="text-xs font-mono text-slate-500">{log.action}</span>
+                        {log.username && (
+                          <span className="text-xs text-slate-400">by {log.username}</span>
+                        )}
+                      </div>
+                      <span className="text-xs font-mono text-slate-400">
+                        {new Date(log.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="text-sm text-slate-800">{log.detail}</p>
+                    {log.next_trigger_desc && (
+                      <p className="text-xs text-emerald-700 flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 shrink-0" />
+                        <span>{log.next_trigger_desc}</span>
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}

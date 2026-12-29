@@ -208,14 +208,17 @@ func EvaluateWatchRestStepWithWindow(
 	isActive bool,
 	trafficBps int64,
 ) (shouldBlock bool) {
-	deltaSec := 0
+	rawDeltaSec := 0
+	watchDeltaSec := 0
 	if state.LastTickAt != nil {
 		d := int(now.Sub(*state.LastTickAt).Seconds())
 		if d > 0 {
+			rawDeltaSec = d
 			if d > 120 {
-				d = 120
+				watchDeltaSec = 120
+			} else {
+				watchDeltaSec = d
 			}
-			deltaSec = d
 		}
 	}
 	nowCopy := now
@@ -274,9 +277,9 @@ func EvaluateWatchRestStepWithWindow(
 
 	// 4. 允许窗口内：根据设备当前是否活跃观看更新累计时长
 	if isActive {
-		// 正在观看：清零暂停计时，继续累加观看时长（支持关机 < 休息时长后接着累加）
+		// 正在观看：清零暂停计时，继续累加观看时长（单次最大补算 120 秒，防止长时间停服误算观看）
 		state.AccumulatedIdleSec = 0
-		state.AccumulatedWatchSec += deltaSec
+		state.AccumulatedWatchSec += watchDeltaSec
 		if state.AccumulatedWatchSec >= watchLimitSec {
 			restUntil := now.Add(time.Duration(restDurationSec) * time.Second)
 			state.State = "resting"
@@ -289,9 +292,9 @@ func EvaluateWatchRestStepWithWindow(
 		return false
 	}
 
-	// 5. 设备未在观看（关机或待机）
+	// 5. 设备未在观看（关机或待机）：使用真实经过时长 rawDeltaSec，确保服务重启/短暂停机期间的离线时间也能准确累计清零
 	if state.AccumulatedWatchSec > 0 {
-		state.AccumulatedIdleSec += deltaSec
+		state.AccumulatedIdleSec += rawDeltaSec
 		if state.AccumulatedIdleSec >= restDurationSec {
 			// 关闭/空闲达到或超过休息时长：观看时间清零，下次打开从头计算
 			state.AccumulatedWatchSec = 0

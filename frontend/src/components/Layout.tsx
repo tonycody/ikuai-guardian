@@ -114,8 +114,8 @@ export function Layout({ user, version, onLogout, children }: LayoutProps) {
 
   return (
     <div className="min-h-screen flex bg-slate-50">
-      {/* Desktop Sidebar (自适应浅色/深色主题) */}
-      <aside className="hidden md:flex md:flex-col w-60 bg-white border-r border-slate-200 shrink-0">
+      {/* Desktop Sidebar (自适应浅色/深色主题，固定视口高度，长页面滚动时底部菜单不消失) */}
+      <aside className="hidden md:flex md:flex-col w-60 h-screen sticky top-0 overflow-y-auto bg-white border-r border-slate-200 shrink-0">
         <div className="h-14 flex items-center gap-2.5 px-5 border-b border-slate-200">
           <ShieldCheck className="w-6 h-6 text-emerald-600" />
           <span className="font-semibold text-base tracking-tight text-slate-900">爱快守护</span>
