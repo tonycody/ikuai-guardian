@@ -734,3 +734,265 @@ func (e *WatchRestEngine) enforceOnRouter(
 	_ = e.db.Save(p).Error
 	e.lastEnf[p.ID] = shouldBlock
 }
+
+// ComputePolicyLiveStatus 计算单条规则当前的实时执行状态与「还有多久即将执行什么操作」。
+func ComputePolicyLiveStatus(
+	deviceEnabled bool,
+	p *domain.ControlPolicy,
+	now time.Time,
+	overrides map[string]string,
+) *domain.PolicyLiveStatus {
+	if !deviceEnabled {
+		return &domain.PolicyLiveStatus{
+			CurrentState:    "paused_device",
+			CurrentLabel:    "设备已停用（当前不受控，正常上网）",
+			NextActionLabel: "启用设备总开关后将立即按此规则生效",
+		}
+	}
+	if !p.Enabled {
+		return &domain.PolicyLiveStatus{
+			CurrentState:    "paused_policy",
+			CurrentLabel:    "规则已暂停（当前不生效）",
+			NextActionLabel: "点击启用规则后将立即参与控制",
+		}
+	}
+
+	var cfg domain.WatchRestConfig
+	if err := json.Unmarshal([]byte(p.ExtraConfig), &cfg); err != nil {
+		return &domain.PolicyLiveStatus{
+			CurrentState:    "allowed_idle",
+			CurrentLabel:    "规则运行中",
+			NextActionLabel: "等待调度器同步状态",
+		}
+	}
+	cfg = normalizeWatchRestConfig(cfg)
+
+	state := p.WatchRestState
+	stateName := ""
+	if state != nil {
+		stateName = state.State
+	}
+	// 若状态尚未初始化（新建规则刚保存），按当前时间窗口即时推算
+	if stateName == "" {
+		if IsInAllowedWindowWithOverrides(now, cfg, overrides) {
+			stateName = "idle"
+		} else {
+			stateName = "blocked_window"
+		}
+	}
+
+	switch stateName {
+	case "resting":
+		status := &domain.PolicyLiveStatus{
+			CurrentState: "resting",
+			CurrentLabel: "当前已断网 · 强制休息中",
+		}
+		if state != nil && state.RestUntil != nil && state.RestUntil.After(now) {
+			status.NextTriggerAt = state.RestUntil
+			status.NextActionLabel = fmt.Sprintf(
+				"%s后（%s）结束强制休息并自动恢复上网",
+				formatDurationCN(state.RestUntil.Sub(now)),
+				state.RestUntil.Format("15:04:05"),
+			)
+		} else {
+			status.NextActionLabel = "即将结束强制休息并自动恢复上网"
+		}
+		return status
+
+	case "blocked_window":
+		label := "当前已断网（非允许上网时段）"
+		if cfg.ActionMode == "block" {
+			label = "当前已断网（处于禁止上网时段）"
+		}
+		status := &domain.PolicyLiveStatus{
+			CurrentState: "blocked",
+			CurrentLabel: label,
+		}
+		if nextAt := nextAllowedWindowStart(now, cfg, overrides); nextAt != nil {
+			status.NextTriggerAt = nextAt
+			status.NextActionLabel = fmt.Sprintf(
+				"%s后（%s）自动恢复放行上网",
+				formatDurationCN(nextAt.Sub(now)),
+				formatTriggerTimeCN(now, *nextAt),
+			)
+		} else {
+			status.NextActionLabel = "未来 30 天内无计划放行时段"
+		}
+		return status
+
+	case "watching":
+		status := &domain.PolicyLiveStatus{
+			CurrentState: "allowed_watching",
+		}
+		nextBlock := nextBlockWindowStart(now, cfg, overrides)
+		if cfg.CycleEnabled && cfg.WatchLimitMin > 0 && state != nil {
+			usedMin := state.AccumulatedWatchSec / 60
+			status.CurrentLabel = fmt.Sprintf("当前允许上网 · 正在使用（已用 %d/%d 分钟）", usedMin, cfg.WatchLimitMin)
+			remSec := cfg.WatchLimitMin*60 - state.AccumulatedWatchSec
+			if remSec < 0 {
+				remSec = 0
+			}
+			restAt := now.Add(time.Duration(remSec) * time.Second)
+			if nextBlock != nil && nextBlock.Before(restAt) {
+				status.NextTriggerAt = nextBlock
+				status.NextActionLabel = fmt.Sprintf(
+					"%s后（%s）结束允许时段并自动断网",
+					formatDurationCN(nextBlock.Sub(now)),
+					formatTriggerTimeCN(now, *nextBlock),
+				)
+			} else {
+				status.NextTriggerAt = &restAt
+				status.NextActionLabel = fmt.Sprintf(
+					"若持续使用，约 %s后（%s）将自动断网休息 %d 分钟",
+					formatDurationCN(time.Duration(remSec)*time.Second),
+					restAt.Format("15:04"),
+					cfg.RestDurationMin,
+				)
+			}
+		} else {
+			status.CurrentLabel = "当前允许上网（设备在线活跃）"
+			if nextBlock != nil {
+				status.NextTriggerAt = nextBlock
+				status.NextActionLabel = fmt.Sprintf(
+					"%s后（%s）自动断网",
+					formatDurationCN(nextBlock.Sub(now)),
+					formatTriggerTimeCN(now, *nextBlock),
+				)
+			} else {
+				status.NextActionLabel = "未来 30 天内持续允许上网"
+			}
+		}
+		return status
+
+	case "paused":
+		usedMin := 0
+		idleMin := 0
+		remResetSec := cfg.RestDurationMin * 60
+		if state != nil {
+			usedMin = state.AccumulatedWatchSec / 60
+			idleMin = state.AccumulatedIdleSec / 60
+			remResetSec = cfg.RestDurationMin*60 - state.AccumulatedIdleSec
+			if remResetSec < 0 {
+				remResetSec = 0
+			}
+		}
+		resetAt := now.Add(time.Duration(remResetSec) * time.Second)
+		return &domain.PolicyLiveStatus{
+			CurrentState: "allowed_paused",
+			CurrentLabel: fmt.Sprintf("当前允许上网 · 暂停待机（已用 %d/%d 分 · 离线 %d/%d 分）", usedMin, cfg.WatchLimitMin, idleMin, cfg.RestDurationMin),
+			NextTriggerAt: &resetAt,
+			NextActionLabel: fmt.Sprintf(
+				"继续离线约 %s后（%s）清零已用时长；期间打开将继续累加",
+				formatDurationCN(time.Duration(remResetSec)*time.Second),
+				resetAt.Format("15:04"),
+			),
+		}
+
+	default: // idle
+		status := &domain.PolicyLiveStatus{
+			CurrentState: "allowed_idle",
+			CurrentLabel: "当前允许上网 · 空闲待机",
+		}
+		nextBlock := nextBlockWindowStart(now, cfg, overrides)
+		if nextBlock != nil {
+			status.NextTriggerAt = nextBlock
+			status.NextActionLabel = fmt.Sprintf(
+				"%s后（%s）自动断网",
+				formatDurationCN(nextBlock.Sub(now)),
+				formatTriggerTimeCN(now, *nextBlock),
+			)
+		} else if cfg.CycleEnabled && cfg.WatchLimitMin > 0 {
+			status.NextActionLabel = fmt.Sprintf("设备活跃后开始计时，累计满 %d 分钟自动断网休息 %d 分钟", cfg.WatchLimitMin, cfg.RestDurationMin)
+		} else {
+			status.NextActionLabel = "未来 30 天内持续允许上网"
+		}
+		return status
+	}
+}
+
+// nextBlockWindowStart 计算当前处于允许上网状态时，下一次进入断网（非允许时段）的时刻。
+func nextBlockWindowStart(now time.Time, cfg domain.WatchRestConfig, overrides map[string]string) *time.Time {
+	cfg = normalizeWatchRestConfig(cfg)
+	if cfg.ActionMode == "block" {
+		// 禁止模式：寻找下一个适用日期的 StartTime（全天则为 00:00）
+		startHHMM := "00:00"
+		if !cfg.AllDay && strings.TrimSpace(cfg.StartTime) != "" {
+			startHHMM = strings.TrimSpace(cfg.StartTime)
+		}
+		var sh, sm int
+		_, _ = fmt.Sscanf(startHHMM, "%d:%d", &sh, &sm)
+		for offset := 0; offset <= 30; offset++ {
+			day := now.AddDate(0, 0, offset)
+			if !isDateMatched(day, cfg, IsHoliday(day, overrides)) {
+				continue
+			}
+			cand := time.Date(day.Year(), day.Month(), day.Day(), sh, sm, 0, 0, day.Location())
+			if cand.After(now) {
+				return &cand
+			}
+		}
+		return nil
+	}
+
+	// 允许模式：若非全天，本允许窗口的结束时间即为下次断网时间
+	if !cfg.AllDay && strings.TrimSpace(cfg.EndTime) != "" {
+		var eh, em int
+		if _, err := fmt.Sscanf(strings.TrimSpace(cfg.EndTime), "%d:%d", &eh, &em); err == nil {
+			cand := time.Date(now.Year(), now.Month(), now.Day(), eh, em, 0, 0, now.Location())
+			if !cand.After(now) {
+				cand = cand.AddDate(0, 0, 1)
+			}
+			return &cand
+		}
+	}
+	// 全天允许：寻找下一个未命中适用日期的 00:00
+	for offset := 1; offset <= 30; offset++ {
+		day := now.AddDate(0, 0, offset)
+		if !isDateMatched(day, cfg, IsHoliday(day, overrides)) {
+			cand := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
+			return &cand
+		}
+	}
+	return nil
+}
+
+func formatDurationCN(d time.Duration) string {
+	if d < time.Minute {
+		sec := int(d.Seconds())
+		if sec <= 1 {
+			return "即将"
+		}
+		return fmt.Sprintf("%d 秒", sec)
+	}
+	totalMin := int(d.Minutes())
+	days := totalMin / (24 * 60)
+	hours := (totalMin % (24 * 60)) / 60
+	mins := totalMin % 60
+	if days > 0 {
+		if hours > 0 {
+			return fmt.Sprintf("%d 天 %d 小时", days, hours)
+		}
+		return fmt.Sprintf("%d 天", days)
+	}
+	if hours > 0 {
+		if mins > 0 {
+			return fmt.Sprintf("%d 小时 %d 分钟", hours, mins)
+		}
+		return fmt.Sprintf("%d 小时", hours)
+	}
+	return fmt.Sprintf("%d 分钟", mins)
+}
+
+func formatTriggerTimeCN(now, target time.Time) string {
+	nowDate := now.Format("2006-01-02")
+	targetDate := target.Format("2006-01-02")
+	tomorrowDate := now.AddDate(0, 0, 1).Format("2006-01-02")
+	switch targetDate {
+	case nowDate:
+		return "今日 " + target.Format("15:04")
+	case tomorrowDate:
+		return "明天 " + target.Format("15:04")
+	default:
+		return target.Format("01-02 15:04")
+	}
+}

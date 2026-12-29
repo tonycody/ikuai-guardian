@@ -161,6 +161,20 @@ export interface HolidayOverride {
   note: string
 }
 
+export interface PolicyLiveStatus {
+  current_state:
+    | 'blocked'
+    | 'resting'
+    | 'allowed_watching'
+    | 'allowed_paused'
+    | 'allowed_idle'
+    | 'paused_policy'
+    | 'paused_device'
+  current_label: string
+  next_action_label: string
+  next_trigger_at?: string
+}
+
 export interface ControlPolicy {
   id: number
   router_id: number
@@ -181,6 +195,7 @@ export interface ControlPolicy {
   sync_error: string
   extra_config?: string
   watch_rest_state?: WatchRestState
+  live_status?: PolicyLiveStatus
 }
 
 export interface ManagedDevice {

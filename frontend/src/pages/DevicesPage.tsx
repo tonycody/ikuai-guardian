@@ -19,6 +19,7 @@ import {
   ExternalLink,
   X,
   Power,
+  Clock,
 } from 'lucide-react'
 import {
   apiRequest,
@@ -95,39 +96,43 @@ function formatWatchRestSummary(p: ControlPolicy) {
   return parts.join(' · ')
 }
 
-function formatWatchRestLiveBadge(p: ControlPolicy) {
-  const st = p.watch_rest_state
-  const cfg = parseWatchRestConfig(p.extra_config)
-  if (!st || !cfg) return null
-  const watchMin = Math.floor(st.accumulated_watch_sec / 60)
-  const idleMin = Math.floor(st.accumulated_idle_sec / 60)
-  const cycleOn = cfg.cycle_enabled ?? cfg.watch_limit_min > 0
-  switch (st.state) {
-    case 'watching':
+function getLiveStatusTone(state?: string) {
+  switch (state) {
+    case 'allowed_watching':
       return {
-        cls: 'bg-emerald-100 text-emerald-800',
-        text: cycleOn
-          ? `使用中：已用 ${watchMin}/${cfg.watch_limit_min} 分钟`
-          : '允许上网中（在线活跃）',
+        box: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+        dot: 'bg-emerald-500 animate-pulse',
+        sub: 'text-emerald-700',
       }
-    case 'paused':
+    case 'allowed_paused':
       return {
-        cls: 'bg-amber-100 text-amber-800',
-        text: `暂停中：已用 ${watchMin}/${cfg.watch_limit_min} 分 · 已离线 ${idleMin}/${cfg.rest_duration_min} 分`,
+        box: 'bg-amber-50 border-amber-200 text-amber-900',
+        dot: 'bg-amber-500',
+        sub: 'text-amber-800',
       }
-    case 'resting': {
-      const until = st.rest_until ? new Date(st.rest_until).toLocaleTimeString() : ''
+    case 'allowed_idle':
       return {
-        cls: 'bg-rose-100 text-rose-800',
-        text: `强制休息中（已断网，${until} 恢复）`,
+        box: 'bg-teal-50/70 border-teal-200 text-teal-900',
+        dot: 'bg-teal-500',
+        sub: 'text-teal-700',
       }
-    }
-    case 'blocked_window':
-      return { cls: 'bg-slate-200 text-slate-700', text: '当前禁止上网（已断网）' }
+    case 'resting':
+      return {
+        box: 'bg-rose-50 border-rose-200 text-rose-900',
+        dot: 'bg-rose-500 animate-pulse',
+        sub: 'text-rose-700',
+      }
+    case 'blocked':
+      return {
+        box: 'bg-rose-50/70 border-rose-200 text-rose-900',
+        dot: 'bg-rose-500',
+        sub: 'text-rose-700',
+      }
     default:
       return {
-        cls: 'bg-slate-100 text-slate-600',
-        text: cycleOn ? '允许上网 · 空闲待机（0 分钟）' : '允许上网 · 空闲待机',
+        box: 'bg-slate-100 border-slate-200 text-slate-700',
+        dot: 'bg-slate-400',
+        sub: 'text-slate-500',
       }
   }
 }
@@ -190,8 +195,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
 
   const canManage = user.role === 'super_admin' || user.role === 'parent'
 
-  const loadAll = async () => {
-    setLoading(true)
+  const loadAll = async (silent = false) => {
+    if (!silent) setLoading(true)
     try {
       const [routerList, deviceList] = await Promise.all([
         apiRequest<RouterConfig[]>('/routers'),
@@ -199,19 +204,21 @@ export function DevicesPage({ user }: { user: UserInfo }) {
       ])
       setRouters(routerList)
       setDevices(deviceList)
-      if (activeDevice) {
-        const refreshed = deviceList.find((d) => d.id === activeDevice.id) || null
-        setActiveDevice(refreshed)
-      }
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : '加载数据失败' })
+      if (!silent) {
+        setMsg({ type: 'err', text: err instanceof Error ? err.message : '加载数据失败' })
+      }
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
   useEffect(() => {
     loadAll()
+    const timer = window.setInterval(() => {
+      loadAll(true)
+    }, 15000)
+    return () => window.clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -772,11 +779,10 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                 ) : (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                     {policies.map((p) => {
-                      const liveBadge =
-                        p.policy_type === 'watch_rest' ? formatWatchRestLiveBadge(p) : null
                       const isBlockMode =
                         p.policy_type === 'block' ||
                         parseWatchRestConfig(p.extra_config)?.action_mode === 'block'
+                      const tone = getLiveStatusTone(p.live_status?.current_state)
                       return (
                         <div
                           key={p.id}
@@ -790,7 +796,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                               : 'bg-slate-50/70 border-slate-200 hover:border-emerald-400 hover:shadow-xs'
                           } ${canManage ? 'cursor-pointer' : ''}`}
                         >
-                          <div className="space-y-2">
+                          <div className="space-y-2.5">
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex items-center gap-2 flex-wrap min-w-0">
                                 <span
@@ -806,43 +812,55 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                                   {p.name}
                                 </span>
                               </div>
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-xs font-medium shrink-0 ${
-                                  p.sync_status === 'synced'
-                                    ? 'bg-emerald-100 text-emerald-700'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}
-                              >
-                                {p.sync_status === 'synced' ? '已同步爱快' : '待同步/失败'}
-                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                                    p.sync_status === 'synced'
+                                      ? 'bg-emerald-100 text-emerald-700'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {p.sync_status === 'synced' ? '已同步爱快' : '待同步/失败'}
+                                </span>
+                                {p.ikuai_tagname && d.router_base_url && (
+                                  <a
+                                    href={`${d.router_base_url}/#/macAccessControl`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    title={`点击跳转到爱快管理后台查看规则 ${p.ikuai_tagname}`}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
+                                  >
+                                    {p.ikuai_tagname}
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                              </div>
                             </div>
 
                             <p className="text-xs text-slate-600 leading-relaxed">
                               {formatSchedule(p)}
                             </p>
 
-                            <div className="flex flex-wrap items-center gap-2">
-                              {liveBadge && (
-                                <span
-                                  className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${liveBadge.cls}`}
-                                >
-                                  {liveBadge.text}
-                                </span>
-                              )}
-                              {p.ikuai_tagname && d.router_base_url && (
-                                <a
-                                  href={`${d.router_base_url}/#/macAccessControl`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={(e) => e.stopPropagation()}
-                                  title={`点击跳转到爱快管理后台查看规则 ${p.ikuai_tagname}`}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
-                                >
-                                  {p.ikuai_tagname}
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                              )}
-                            </div>
+                            {/* 实时状态与下一步操作倒计时面板 */}
+                            {p.live_status && (
+                              <div
+                                className={`rounded-lg border px-3 py-2 space-y-1 text-xs ${tone.box}`}
+                              >
+                                <div className="flex items-center gap-2 font-medium">
+                                  <span
+                                    className={`w-2 h-2 rounded-full shrink-0 ${tone.dot}`}
+                                  />
+                                  <span>{p.live_status.current_label}</span>
+                                </div>
+                                {p.live_status.next_action_label && (
+                                  <div className={`flex items-center gap-1.5 ${tone.sub}`}>
+                                    <Clock className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                                    <span>{p.live_status.next_action_label}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
 
                             {p.sync_error && (
                               <p

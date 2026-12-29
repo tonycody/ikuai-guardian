@@ -101,9 +101,26 @@ func (h *DeviceHandler) List(c *gin.Context) {
 		routerNameMap[r.ID] = r.Name
 		routerURLMap[r.ID] = r.BaseURL
 	}
+	// 加载节假日表，为每条规则实时计算「当前状态 + 下一步操作倒计时」
+	var holidayRows []domain.HolidayOverride
+	h.db.Find(&holidayRows)
+	overrides := make(map[string]string, len(holidayRows))
+	for _, hr := range holidayRows {
+		overrides[hr.Date] = hr.DayType
+	}
+	now := time.Now()
+
 	for i := range devices {
 		devices[i].RouterName = routerNameMap[devices[i].RouterID]
 		devices[i].RouterBaseURL = routerURLMap[devices[i].RouterID]
+		for j := range devices[i].Policies {
+			devices[i].Policies[j].LiveStatus = scheduler.ComputePolicyLiveStatus(
+				devices[i].Enabled,
+				&devices[i].Policies[j],
+				now,
+				overrides,
+			)
+		}
 	}
 
 	OK(c, devices)

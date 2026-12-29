@@ -117,31 +117,40 @@ type WatchRestState struct {
 	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
+// PolicyLiveStatus 规则实时执行状态与下一次触发倒计时（后端实时计算，不入库）。
+type PolicyLiveStatus struct {
+	CurrentState    string     `json:"current_state"`     // blocked | resting | allowed_watching | allowed_paused | allowed_idle | paused_policy | paused_device
+	CurrentLabel    string     `json:"current_label"`     // 当前所处状态清晰文案
+	NextActionLabel string     `json:"next_action_label"` // 还有多久即将执行什么操作
+	NextTriggerAt   *time.Time `json:"next_trigger_at,omitempty"`
+}
+
 // ControlPolicy 代表针对某个受控设备配置的一条管控规则（断网 / QoS 限速 / 观影休息循环）。
 type ControlPolicy struct {
-	ID             uint            `gorm:"primaryKey" json:"id"`
-	RouterID       uint            `gorm:"index;not null" json:"router_id"`
-	DeviceID       uint            `gorm:"index;not null" json:"device_id"`
-	ScheduleID     *uint           `gorm:"index" json:"schedule_id,omitempty"`
-	Name           string          `gorm:"size:128;not null" json:"name"`
-	PolicyType     string          `gorm:"size:32;not null" json:"policy_type"`                 // block | qos | watch_rest
-	Interface      string          `gorm:"size:64;not null;default:all" json:"interface"`
-	UploadKbps     int             `gorm:"not null;default:0" json:"upload_kbps"`
-	DownloadKbps   int             `gorm:"not null;default:0" json:"download_kbps"`
-	ScheduleType   string          `gorm:"size:16;not null;default:always" json:"schedule_type"` // always | weekly | date
-	Weekdays       string          `gorm:"size:16;not null;default:1234567" json:"weekdays"`
-	StartTime      string          `gorm:"size:32;not null;default:00:00" json:"start_time"`
-	EndTime        string          `gorm:"size:32;not null;default:23:59" json:"end_time"`
-	Enabled        bool            `gorm:"not null;default:true" json:"enabled"`
-	Priority       int             `gorm:"not null;default:50" json:"priority"`
-	IkuaiRuleID    string          `gorm:"size:64" json:"ikuai_rule_id"`
-	IkuaiTagName   string          `gorm:"size:128" json:"ikuai_tagname"`
-	SyncStatus     string          `gorm:"size:32;not null;default:pending" json:"sync_status"` // synced | pending | failed
-	SyncError      string          `gorm:"type:text" json:"sync_error"`
-	ExtraConfig    string          `gorm:"type:text" json:"extra_config"`
-	WatchRestState *WatchRestState `gorm:"foreignKey:PolicyID" json:"watch_rest_state,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	ID             uint              `gorm:"primaryKey" json:"id"`
+	RouterID       uint              `gorm:"index;not null" json:"router_id"`
+	DeviceID       uint              `gorm:"index;not null" json:"device_id"`
+	ScheduleID     *uint             `gorm:"index" json:"schedule_id,omitempty"`
+	Name           string            `gorm:"size:128;not null" json:"name"`
+	PolicyType     string            `gorm:"size:32;not null" json:"policy_type"`                 // block | qos | watch_rest
+	Interface      string            `gorm:"size:64;not null;default:all" json:"interface"`
+	UploadKbps     int               `gorm:"not null;default:0" json:"upload_kbps"`
+	DownloadKbps   int               `gorm:"not null;default:0" json:"download_kbps"`
+	ScheduleType   string            `gorm:"size:16;not null;default:always" json:"schedule_type"` // always | weekly | date
+	Weekdays       string            `gorm:"size:16;not null;default:1234567" json:"weekdays"`
+	StartTime      string            `gorm:"size:32;not null;default:00:00" json:"start_time"`
+	EndTime        string            `gorm:"size:32;not null;default:23:59" json:"end_time"`
+	Enabled        bool              `gorm:"not null;default:true" json:"enabled"`
+	Priority       int               `gorm:"not null;default:50" json:"priority"`
+	IkuaiRuleID    string            `gorm:"size:64" json:"ikuai_rule_id"`
+	IkuaiTagName   string            `gorm:"size:128" json:"ikuai_tagname"`
+	SyncStatus     string            `gorm:"size:32;not null;default:pending" json:"sync_status"` // synced | pending | failed
+	SyncError      string            `gorm:"type:text" json:"sync_error"`
+	ExtraConfig    string            `gorm:"type:text" json:"extra_config"`
+	WatchRestState *WatchRestState   `gorm:"foreignKey:PolicyID" json:"watch_rest_state,omitempty"`
+	LiveStatus     *PolicyLiveStatus `gorm:"-" json:"live_status,omitempty"`
+	CreatedAt      time.Time         `json:"created_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
 }
 
 type AuditLog struct {
