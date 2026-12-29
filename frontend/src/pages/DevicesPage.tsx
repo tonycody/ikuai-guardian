@@ -287,6 +287,26 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     }
   }
 
+  const handleToggleDevice = async (d: ManagedDevice) => {
+    setMsg(null)
+    try {
+      const next = !d.enabled
+      await apiRequest(`/devices/${d.id}/toggle`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: next }),
+      })
+      setMsg({
+        type: 'ok',
+        text: next
+          ? `已启用设备「${d.alias}」，其配置的规则已实时生效`
+          : `已停用设备「${d.alias}」，其规则已失效且设备不再受控`,
+      })
+      await loadAll()
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : '切换设备状态失败' })
+    }
+  }
+
   const handleDeleteDevice = async (d: ManagedDevice) => {
     if (!window.confirm(`确定要移除控制设备「${d.alias}」(${d.mac}) 及其所有规则吗？`)) return
     setMsg(null)
@@ -524,7 +544,11 @@ export function DevicesPage({ user }: { user: UserInfo }) {
             return (
               <div
                 key={d.id}
-                className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between gap-4"
+                className={`rounded-xl border p-5 flex flex-col justify-between gap-4 transition-colors ${
+                  d.enabled
+                    ? 'bg-white border-slate-200'
+                    : 'bg-slate-50 border-slate-200 opacity-80'
+                }`}
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
@@ -533,8 +557,13 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                         <DeviceTypeIcon type={d.device_type} />
                       </div>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="font-semibold text-slate-900 truncate">{d.alias}</h3>
+                          {!d.enabled && (
+                            <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-slate-200 text-slate-600 shrink-0">
+                              已停用（不受控）
+                            </span>
+                          )}
                           {d.is_protected && (
                             <span
                               title="已开启防误锁保护"
@@ -588,11 +617,25 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
                   <span className="text-xs text-slate-500">
-                    规则：{activeCount} 启用 / 共 {policies.length} 条
+                    规则：{d.enabled ? `${activeCount} 生效` : '已停用'} / 共 {policies.length} 条
                   </span>
                   <div className="flex items-center gap-2">
+                    {canManage && (
+                      <button
+                        onClick={() => handleToggleDevice(d)}
+                        title={d.enabled ? '点击停用设备（规则失效、设备不受控）' : '点击启用设备（规则实时生效）'}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg cursor-pointer transition-colors ${
+                          d.enabled
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                        }`}
+                      >
+                        <Power className="w-3.5 h-3.5" />
+                        {d.enabled ? '已启用' : '已停用'}
+                      </button>
+                    )}
                     <button
                       onClick={() => setActiveDevice(d)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"

@@ -191,6 +191,14 @@ func (e *WatchRestEngine) ClearCache(policyID uint) {
 	e.mu.Unlock()
 }
 
+// OnHolidaysChanged 在节假日清单同步或手动变更后调用：清空下发缓存并立即重评估全部运行中的规则。
+func (e *WatchRestEngine) OnHolidaysChanged(ctx context.Context) {
+	e.mu.Lock()
+	e.lastEnf = make(map[uint]bool)
+	e.mu.Unlock()
+	e.Tick(ctx)
+}
+
 func (e *WatchRestEngine) Tick(ctx context.Context) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -254,6 +262,10 @@ func (e *WatchRestEngine) evaluateSingle(
 ) {
 	var device domain.Device
 	if err := e.db.First(&device, p.DeviceID).Error; err != nil {
+		return
+	}
+	// 设备总开关停用时，不执行任何控制或计时
+	if !device.Enabled {
 		return
 	}
 

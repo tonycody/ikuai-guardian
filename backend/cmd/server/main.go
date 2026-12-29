@@ -36,14 +36,15 @@ func main() {
 	r.Use(gin.Logger(), gin.Recovery())
 
 	watchRestEngine := scheduler.NewWatchRestEngine(db, 15*time.Second)
+	holidaySyncer := scheduler.NewHolidaySyncer(db, watchRestEngine)
 
 	healthH := handler.NewHealthHandler(cfg)
 	setupH := handler.NewSetupHandler(db, cfg)
 	authH := handler.NewAuthHandler(db, cfg)
 	routerH := handler.NewRouterHandler(db)
-	deviceH := handler.NewDeviceHandler(db)
+	deviceH := handler.NewDeviceHandler(db, watchRestEngine)
 	policyH := handler.NewPolicyHandler(db, watchRestEngine)
-	holidayH := handler.NewHolidayHandler(db)
+	holidayH := handler.NewHolidayHandler(db, holidaySyncer, watchRestEngine)
 
 	api := r.Group("/api/v1")
 	{
@@ -69,6 +70,7 @@ func main() {
 				operator.GET("/routers/:id/discover-clients", deviceH.DiscoverClients)
 				operator.POST("/devices", deviceH.Create)
 				operator.PUT("/devices/:id", deviceH.Update)
+				operator.PATCH("/devices/:id/toggle", deviceH.Toggle)
 				operator.DELETE("/devices/:id", deviceH.Delete)
 
 				operator.POST("/devices/:id/policies", policyH.CreateForDevice)
@@ -78,6 +80,7 @@ func main() {
 				operator.DELETE("/devices/:id/policies/:policyId", policyH.Delete)
 
 				operator.POST("/holidays", holidayH.Upsert)
+				operator.POST("/holidays/sync", holidayH.Sync)
 				operator.DELETE("/holidays/:id", holidayH.Delete)
 			}
 
@@ -109,6 +112,8 @@ func main() {
 
 	// 启动观影/使用-休息循环调度引擎（每 15 秒评估并驱动爱快 4.0 规则）
 	go watchRestEngine.Start(ctx)
+	// 启动中国法定节假日与调休定期自动同步（启动检查 + 每 24 小时同步）
+	go holidaySyncer.Start(ctx)
 
 	go func() {
 		log.Printf("ikuai-guardian (%s) listening on %s", cfg.Version, cfg.Addr)

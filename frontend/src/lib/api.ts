@@ -100,7 +100,9 @@ export interface WatchRestState {
 export interface HolidayOverride {
   id: number
   date: string
+  year: number
   day_type: 'holiday' | 'workday'
+  source: 'auto' | 'manual'
   note: string
 }
 
@@ -135,6 +137,7 @@ export interface ManagedDevice {
   hostname: string
   last_ip: string
   device_type: string
+  enabled: boolean
   is_protected: boolean
   is_online: boolean
   policies?: ControlPolicy[]

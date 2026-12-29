@@ -181,10 +181,22 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 			State:    "idle",
 		}
 		_ = h.db.Create(&state).Error
-		if h.engine != nil {
+		if !device.Enabled {
+			policy.SyncStatus = "pending"
+			policy.SyncError = "设备当前已停用，启用设备后规则将实时生效"
+			_ = h.db.Save(&policy).Error
+		} else if h.engine != nil {
 			h.engine.Tick(c.Request.Context())
 		}
 		_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error
+		OK(c, policy)
+		return
+	}
+
+	if !device.Enabled {
+		policy.SyncStatus = "pending"
+		policy.SyncError = "设备当前已停用，启用设备后规则将实时生效"
+		_ = h.db.Save(&policy).Error
 		OK(c, policy)
 		return
 	}
@@ -213,33 +225,37 @@ func (h *PolicyHandler) Toggle(c *gin.Context) {
 
 	var device domain.Device
 	if err := h.db.First(&device, policy.DeviceID).Error; err == nil {
-		var router domain.Router
-		if err := h.db.First(&router, policy.RouterID).Error; err == nil && router.BaseURL != "" && router.Token != "" {
-			client := ikuai.NewClient(router.BaseURL, router.Token)
-			if policy.PolicyType == "watch_rest" {
-				if h.engine != nil {
-					h.engine.ClearCache(policy.ID)
-				}
-				if !policy.Enabled && policy.IkuaiRuleID != "" {
-					// 暂停观影休息规则时，立即放行设备网络
-					_ = client.ToggleMacRule(c.Request.Context(), policy.IkuaiRuleID, false)
-				}
-			} else if policy.IkuaiRuleID == "" {
-				h.syncPolicyToRouter(c.Request.Context(), &device, &policy)
-			} else {
-				var syncErr error
-				switch policy.PolicyType {
-				case "block":
-					syncErr = client.ToggleMacRule(c.Request.Context(), policy.IkuaiRuleID, policy.Enabled)
-				case "qos":
-					syncErr = client.ToggleQoSMacRule(c.Request.Context(), policy.IkuaiRuleID, policy.Enabled)
-				}
-				if syncErr != nil {
-					policy.SyncStatus = "failed"
-					policy.SyncError = syncErr.Error()
+		if !device.Enabled {
+			policy.SyncStatus = "pending"
+			policy.SyncError = "设备当前已停用，启用设备后规则将实时生效"
+		} else {
+			var router domain.Router
+			if err := h.db.First(&router, policy.RouterID).Error; err == nil && router.BaseURL != "" && router.Token != "" {
+				client := ikuai.NewClient(router.BaseURL, router.Token)
+				if policy.PolicyType == "watch_rest" {
+					if h.engine != nil {
+						h.engine.ClearCache(policy.ID)
+					}
+					if !policy.Enabled && policy.IkuaiRuleID != "" {
+						_ = client.ToggleMacRule(c.Request.Context(), policy.IkuaiRuleID, false)
+					}
+				} else if policy.IkuaiRuleID == "" {
+					h.syncPolicyToRouter(c.Request.Context(), &device, &policy)
 				} else {
-					policy.SyncStatus = "synced"
-					policy.SyncError = ""
+					var syncErr error
+					switch policy.PolicyType {
+					case "block":
+						syncErr = client.ToggleMacRule(c.Request.Context(), policy.IkuaiRuleID, policy.Enabled)
+					case "qos":
+						syncErr = client.ToggleQoSMacRule(c.Request.Context(), policy.IkuaiRuleID, policy.Enabled)
+					}
+					if syncErr != nil {
+						policy.SyncStatus = "failed"
+						policy.SyncError = syncErr.Error()
+					} else {
+						policy.SyncStatus = "synced"
+						policy.SyncError = ""
+					}
 				}
 			}
 		}
@@ -249,7 +265,7 @@ func (h *PolicyHandler) Toggle(c *gin.Context) {
 		Err(c, http.StatusInternalServerError, "更新规则状态失败")
 		return
 	}
-	if policy.PolicyType == "watch_rest" && policy.Enabled && h.engine != nil {
+	if device.Enabled && policy.PolicyType == "watch_rest" && policy.Enabled && h.engine != nil {
 		h.engine.Tick(c.Request.Context())
 	}
 	_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error

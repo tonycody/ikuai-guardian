@@ -8,15 +8,17 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tonycody/ikuai-guardian/backend/internal/domain"
 	"github.com/tonycody/ikuai-guardian/backend/internal/ikuai"
+	"github.com/tonycody/ikuai-guardian/backend/internal/scheduler"
 	"gorm.io/gorm"
 )
 
 type DeviceHandler struct {
-	db *gorm.DB
+	db     *gorm.DB
+	engine *scheduler.WatchRestEngine
 }
 
-func NewDeviceHandler(db *gorm.DB) *DeviceHandler {
-	return &DeviceHandler{db: db}
+func NewDeviceHandler(db *gorm.DB, engine *scheduler.WatchRestEngine) *DeviceHandler {
+	return &DeviceHandler{db: db, engine: engine}
 }
 
 type discoveredClientItem struct {
@@ -156,6 +158,7 @@ func (h *DeviceHandler) Create(c *gin.Context) {
 		Hostname:    strings.TrimSpace(req.Hostname),
 		LastIP:      strings.TrimSpace(req.LastIP),
 		DeviceType:  devType,
+		Enabled:     true,
 		IsProtected: req.IsProtected,
 		IsOnline:    req.IsOnline,
 		LastSeenAt:  &now,
@@ -203,6 +206,110 @@ func (h *DeviceHandler) Update(c *gin.Context) {
 		Err(c, http.StatusInternalServerError, "更新设备信息失败")
 		return
 	}
+	OK(c, device)
+}
+
+// Toggle 启用或停用某个控制设备：
+// - 停用时：立即停用该设备在爱快路由器上的全部规则，设备不受控制（本地规则配置保留）；
+// - 启用时：立即恢复该设备下所有已启用规则并在爱快路由器上实时生效。
+func (h *DeviceHandler) Toggle(c *gin.Context) {
+	var device domain.Device
+	if err := h.db.Preload("Policies").First(&device, c.Param("id")).Error; err != nil {
+		Err(c, http.StatusNotFound, "控制设备不存在")
+		return
+	}
+
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Err(c, http.StatusBadRequest, "参数错误")
+		return
+	}
+
+	device.Enabled = req.Enabled
+	if err := h.db.Save(&device).Error; err != nil {
+		Err(c, http.StatusInternalServerError, "更新设备启用状态失败")
+		return
+	}
+
+	var router domain.Router
+	hasRouter := h.db.First(&router, device.RouterID).Error == nil && router.BaseURL != "" && router.Token != ""
+	var client *ikuai.Client
+	if hasRouter {
+		client = ikuai.NewClient(router.BaseURL, router.Token)
+	}
+
+	hasWatchRest := false
+	for i := range device.Policies {
+		p := &device.Policies[i]
+		if p.PolicyType == "watch_rest" {
+			hasWatchRest = true
+			if h.engine != nil {
+				h.engine.ClearCache(p.ID)
+			}
+		}
+
+		if !device.Enabled {
+			// 设备停用：强制停用爱快上的对应规则，立即放行
+			if hasRouter && p.IkuaiRuleID != "" {
+				var err error
+				switch p.PolicyType {
+				case "block", "watch_rest":
+					err = client.ToggleMacRule(c.Request.Context(), p.IkuaiRuleID, false)
+				case "qos":
+					err = client.ToggleQoSMacRule(c.Request.Context(), p.IkuaiRuleID, false)
+				}
+				if err != nil {
+					p.SyncStatus = "failed"
+					p.SyncError = err.Error()
+				} else {
+					p.SyncStatus = "synced"
+					p.SyncError = ""
+				}
+				_ = h.db.Save(p).Error
+			}
+			continue
+		}
+
+		// 设备重新启用：对已启用的 block / qos 规则立即恢复生效
+		if p.Enabled && p.PolicyType != "watch_rest" && hasRouter {
+			if p.IkuaiRuleID != "" {
+				var err error
+				switch p.PolicyType {
+				case "block":
+					err = client.ToggleMacRule(c.Request.Context(), p.IkuaiRuleID, true)
+				case "qos":
+					err = client.ToggleQoSMacRule(c.Request.Context(), p.IkuaiRuleID, true)
+				}
+				if err != nil {
+					p.SyncStatus = "failed"
+					p.SyncError = err.Error()
+				} else {
+					p.SyncStatus = "synced"
+					p.SyncError = ""
+				}
+				_ = h.db.Save(p).Error
+			} else {
+				// 尚未在爱快创建的规则立即创建下发
+				ph := NewPolicyHandler(h.db, h.engine)
+				ph.syncPolicyToRouter(c.Request.Context(), &device, p)
+				_ = h.db.Save(p).Error
+			}
+		}
+	}
+
+	if device.Enabled && hasWatchRest && h.engine != nil {
+		h.engine.Tick(c.Request.Context())
+	}
+
+	_ = h.db.Preload("Policies", func(db *gorm.DB) *gorm.DB {
+		return db.Order("id desc")
+	}).Preload("Policies.WatchRestState").First(&device, device.ID).Error
+	if hasRouter {
+		device.RouterName = router.Name
+	}
+
 	OK(c, device)
 }
 

@@ -1,10 +1,20 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { CalendarDays, Plus, Trash2, CheckCircle2, AlertCircle } from 'lucide-react'
+import { CalendarDays, Plus, Trash2, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react'
 import { apiRequest, HolidayOverride, UserInfo } from '../lib/api'
+
+interface SyncResultItem {
+  year: number
+  added: number
+  updated: number
+  skipped: number
+  error?: string
+}
 
 export function SchedulesPage({ user }: { user: UserInfo }) {
   const [holidays, setHolidays] = useState<HolidayOverride[]>([])
   const [loading, setLoading] = useState(true)
+  const [syncing, setSyncing] = useState(false)
+  const [syncYear, setSyncYear] = useState(new Date().getFullYear())
   const [date, setDate] = useState('')
   const [dayType, setDayType] = useState<'holiday' | 'workday'>('holiday')
   const [note, setNote] = useState('')
@@ -29,6 +39,34 @@ export function SchedulesPage({ user }: { user: UserInfo }) {
     loadHolidays()
   }, [])
 
+  const handleSync = async () => {
+    setMsg(null)
+    setSyncing(true)
+    try {
+      const data = await apiRequest<{ results: SyncResultItem[]; reevaluated: boolean }>(
+        '/holidays/sync',
+        {
+          method: 'POST',
+          body: JSON.stringify({ year: Number(syncYear) }),
+        },
+      )
+      const r = data.results?.[0]
+      if (r?.error) {
+        setMsg({ type: 'err', text: `同步 ${r.year} 年节假日失败：${r.error}` })
+      } else if (r) {
+        setMsg({
+          type: 'ok',
+          text: `已同步 ${r.year} 年中国法定节假日（新增 ${r.added} 条、更新 ${r.updated} 条、保留手动覆盖 ${r.skipped} 条），并已立即重评估所有运行中的规则！`,
+        })
+      }
+      await loadHolidays()
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : '同步失败' })
+    } finally {
+      setSyncing(false)
+    }
+  }
+
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault()
     if (!date) return
@@ -41,7 +79,7 @@ export function SchedulesPage({ user }: { user: UserInfo }) {
       })
       setDate('')
       setNote('')
-      setMsg({ type: 'ok', text: '特殊日期规则已保存' })
+      setMsg({ type: 'ok', text: '手动覆盖日期已保存，并已立即重评估运行中的规则' })
       await loadHolidays()
     } catch (err) {
       setMsg({ type: 'err', text: err instanceof Error ? err.message : '保存失败' })
@@ -54,6 +92,7 @@ export function SchedulesPage({ user }: { user: UserInfo }) {
     setMsg(null)
     try {
       await apiRequest(`/holidays/${id}`, { method: 'DELETE' })
+      setMsg({ type: 'ok', text: '已删除日期规则，并已立即重评估运行中的规则' })
       await loadHolidays()
     } catch (err) {
       setMsg({ type: 'err', text: err instanceof Error ? err.message : '删除失败' })
@@ -62,11 +101,34 @@ export function SchedulesPage({ user }: { user: UserInfo }) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">节假日与时间周期</h1>
-        <p className="text-sm text-slate-500 mt-1">
-          系统默认将<strong>周六、周日</strong>识别为节假日，<strong>周一至周五</strong>识别为工作日。可在此配置法定节假日或调休补班日，供“观影休息（电视模式）”等策略优先匹配。
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">节假日与时间周期</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            系统每日自动从中国法定节假日数据源（holiday-cn）同步国务院放假与调休安排，同步或修改后会<strong>立即重评估所有运行中的规则</strong>（手动配置优先级高于自动同步）。
+          </p>
+        </div>
+
+        {canManage && (
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              min={2020}
+              max={2035}
+              value={syncYear}
+              onChange={(e) => setSyncYear(Number(e.target.value))}
+              className="w-24 px-2.5 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
+            />
+            <button
+              onClick={handleSync}
+              disabled={syncing}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-sm font-medium rounded-lg cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? '同步中...' : '立即同步法定节假日'}
+            </button>
+          </div>
+        )}
       </div>
 
       {msg && (
@@ -92,7 +154,7 @@ export function SchedulesPage({ user }: { user: UserInfo }) {
           className="bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap items-end gap-3"
         >
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">日期</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">手动覆盖日期</label>
             <input
               type="date"
               required
@@ -118,7 +180,7 @@ export function SchedulesPage({ user }: { user: UserInfo }) {
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="例如：元旦假期 / 国庆调休"
+              placeholder="例如：孩子寒假 / 学校放假"
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
             />
           </div>
@@ -128,7 +190,7 @@ export function SchedulesPage({ user }: { user: UserInfo }) {
             className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-medium rounded-lg cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            添加覆盖日期
+            添加手动覆盖
           </button>
         </form>
       )}
@@ -136,19 +198,19 @@ export function SchedulesPage({ user }: { user: UserInfo }) {
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-100 flex items-center gap-2 font-semibold text-sm text-slate-800">
           <CalendarDays className="w-4 h-4 text-emerald-600" />
-          已配置的特殊节假日 / 调休日 ({holidays.length})
+          已维护的节假日与调休清单 ({holidays.length})
         </div>
         {loading ? (
           <div className="p-6 text-center text-sm text-slate-400">加载中...</div>
         ) : holidays.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-400">
-            暂未配置特殊日期覆盖（当前按默认周六/周日为节假日生效）。
+            暂未同步数据，点击右上角「立即同步法定节假日」自动拉取。
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
             {holidays.map((h) => (
               <div key={h.id} className="px-5 py-3 flex items-center justify-between gap-3 text-sm">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5 flex-wrap">
                   <span className="font-mono font-medium text-slate-900">{h.date}</span>
                   <span
                     className={`px-2 py-0.5 rounded-full text-xs font-medium ${
@@ -158,6 +220,15 @@ export function SchedulesPage({ user }: { user: UserInfo }) {
                     }`}
                   >
                     {h.day_type === 'holiday' ? '节假日' : '调休工作日'}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
+                      h.source === 'manual'
+                        ? 'bg-indigo-50 text-indigo-700'
+                        : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {h.source === 'manual' ? '手动覆盖' : '自动同步'}
                   </span>
                   {h.note && <span className="text-slate-500 text-xs">{h.note}</span>}
                 </div>

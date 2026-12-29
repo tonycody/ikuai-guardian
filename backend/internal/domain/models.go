@@ -51,6 +51,7 @@ type Device struct {
 	Hostname    string          `gorm:"size:128" json:"hostname"`
 	LastIP      string          `gorm:"size:64" json:"last_ip"`
 	DeviceType  string          `gorm:"size:32;default:other" json:"device_type"`
+	Enabled     bool            `gorm:"not null;default:true" json:"enabled"`
 	IsProtected bool            `gorm:"not null;default:false" json:"is_protected"`
 	IsOnline    bool            `gorm:"not null;default:false" json:"is_online"`
 	LastSeenAt  *time.Time      `json:"last_seen_at,omitempty"`
@@ -75,7 +76,9 @@ type TimeSchedule struct {
 type HolidayOverride struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	Date      string    `gorm:"size:16;uniqueIndex;not null" json:"date"` // YYYY-MM-DD
-	DayType   string    `gorm:"size:16;not null" json:"day_type"`         // holiday | workday
+	Year      int       `gorm:"index;not null;default:0" json:"year"`
+	DayType   string    `gorm:"size:16;not null" json:"day_type"`               // holiday | workday
+	Source    string    `gorm:"size:16;not null;default:manual" json:"source"`  // auto | manual
 	Note      string    `gorm:"size:128" json:"note"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
