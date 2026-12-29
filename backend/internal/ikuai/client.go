@@ -192,6 +192,23 @@ func parseClientsList(raw json.RawMessage, isOnline bool) []DiscoveredClient {
 	return out
 }
 
+// sanitizeComment 清洗爱快 4.0 备注字段，过滤 [ ] = 等会导致固件返回 2005 Invalid characters 的特殊字符。
+func sanitizeComment(s string) string {
+	var b strings.Builder
+	count := 0
+	for _, r := range s {
+		if count >= 60 {
+			break
+		}
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
+			r == '_' || r == '-' || r == ' ' || (r >= 0x4e00 && r <= 0x9fff) {
+			b.WriteRune(r)
+			count++
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // CreateMacRule 创建爱快 MAC 访问控制规则（黑名单模式下实现断网/宵禁）。
 func (c *Client) CreateMacRule(ctx context.Context, tagname, mac, comment string, enabled bool, timeItems []TimeItem) (string, error) {
 	en := "no"
@@ -203,7 +220,7 @@ func (c *Client) CreateMacRule(ctx context.Context, tagname, mac, comment string
 		"mac":     mac,
 		"enabled": en,
 		"expires": 0,
-		"comment": comment,
+		"comment": sanitizeComment(comment),
 		"time": map[string]any{
 			"custom": timeItems,
 			"object": []any{},
@@ -245,7 +262,7 @@ func (c *Client) CreateQoSMacRule(ctx context.Context, tagname, mac, iface strin
 		"upload":    uploadKbps,
 		"download":  downloadKbps,
 		"enabled":   en,
-		"comment":   comment,
+		"comment":   sanitizeComment(comment),
 		"type":      0,
 		"ip_type":   "4",
 		"mac_addr": map[string]any{

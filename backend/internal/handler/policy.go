@@ -434,7 +434,7 @@ func (h *PolicyHandler) syncPolicyToRouter(ctx context.Context, device *domain.D
 	}
 
 	client := ikuai.NewClient(router.BaseURL, router.Token)
-	comment := fmt.Sprintf("[ikuai-guardian] device=%s policy=%d", device.Alias, policy.ID)
+	comment := fmt.Sprintf("ig_managed policy_%d", policy.ID)
 	timeItems := buildIkuaiTimeItems(policy.ScheduleType, policy.Weekdays, policy.StartTime, policy.EndTime)
 
 	if policy.IkuaiRuleID != "" {

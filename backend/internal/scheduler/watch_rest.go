@@ -564,7 +564,7 @@ func (e *WatchRestEngine) enforceOnRouter(
 	}
 
 	if p.IkuaiRuleID == "" {
-		comment := fmt.Sprintf("[ikuai-guardian] watch_rest device=%s policy=%d", device.Alias, p.ID)
+		comment := fmt.Sprintf("ig_managed policy_%d", p.ID)
 		allDay := []ikuai.TimeItem{{
 			Type:      "weekly",
 			Weekdays:  "1234567",
