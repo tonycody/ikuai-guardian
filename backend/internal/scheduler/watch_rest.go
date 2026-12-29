@@ -452,11 +452,12 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 }
 
 type evaluatedPolicyItem struct {
-	policy     *domain.ControlPolicy
-	cfg        domain.WatchRestConfig
-	state      domain.WatchRestState
-	prevState  string
-	isNewState bool
+	policy       *domain.ControlPolicy
+	cfg          domain.WatchRestConfig
+	state        domain.WatchRestState
+	prevState    string
+	prevWatchSec int
+	isNewState   bool
 }
 
 func (e *WatchRestEngine) evaluateDevice(
@@ -512,6 +513,7 @@ func (e *WatchRestEngine) evaluateDevice(
 			}
 		}
 		item.prevState = state.State
+		item.prevWatchSec = state.AccumulatedWatchSec
 
 		isActive := false
 		var trafficBps int64
@@ -551,7 +553,7 @@ func (e *WatchRestEngine) evaluateDevice(
 	for _, item := range items {
 		e.enforceOnRouter(ctx, client, &device, item.policy, finalDeviceBlock, remoteByID, remoteByTag, rulesErr)
 		if item.prevState != item.state.State || (item.isNewState && item.state.State == "blocked_window") {
-			e.recordExecutionEvent(&device, item.policy, item.cfg, item.prevState, &item.state, now, overrides)
+			e.recordExecutionEvent(&device, item.policy, item.cfg, item.prevState, item.prevWatchSec, &item.state, now, overrides)
 		}
 	}
 }
@@ -561,6 +563,7 @@ func (e *WatchRestEngine) recordExecutionEvent(
 	p *domain.ControlPolicy,
 	cfg domain.WatchRestConfig,
 	prevState string,
+	prevWatchSec int,
 	state *domain.WatchRestState,
 	now time.Time,
 	overrides map[string]string,
@@ -597,8 +600,12 @@ func (e *WatchRestEngine) recordExecutionEvent(
 			detail = fmt.Sprintf("「%s」进入允许使用时段，已自动恢复放行", device.Alias)
 			nextAt, nextDesc = nextWindowEndHint(now, cfg)
 		} else if prevState == "paused" {
+			// 待机后台偶发脉冲（累计观看不足 1 分钟）不产生无意义的“清零重置”动态刷屏
+			if prevWatchSec < 60 {
+				return
+			}
 			action = "rule.watch_reset"
-			detail = fmt.Sprintf("「%s」关闭/待机已满 %d 分钟，累计观看时长已清零重置", device.Alias, cfg.RestDurationMin)
+			detail = fmt.Sprintf("「%s」此前已累计使用 %d 分钟，关闭/待机已满 %d 分钟，已自动清零重置", device.Alias, prevWatchSec/60, cfg.RestDurationMin)
 			nextDesc = "下次打开观看将从 0 分钟重新计时"
 		} else {
 			return
