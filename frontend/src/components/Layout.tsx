@@ -18,7 +18,6 @@ import {
   ChevronDown,
   UserCircle2,
   ArrowUpCircle,
-  ExternalLink,
 } from 'lucide-react'
 import { apiRequest, clearToken, UserInfo } from '../lib/api'
 import { applyTheme, getStoredTheme, ThemeMode } from '../lib/theme'
@@ -60,7 +59,6 @@ export function Layout({ user, version, onLogout, children }: LayoutProps) {
   const [theme, setTheme] = useState<ThemeMode>(getStoredTheme())
   const [themeMenuOpen, setThemeMenuOpen] = useState(false)
   const [updateInfo, setUpdateInfo] = useState<VersionCheckInfo | null>(null)
-  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
   const themeMenuRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
 
@@ -184,32 +182,8 @@ export function Layout({ user, version, onLogout, children }: LayoutProps) {
             </span>
           </div>
 
-          {/* Right Controls: Update Notice + Theme Dropdown + User Info + Logout */}
+          {/* Right Controls: Theme Dropdown + User Info + Logout */}
           <div className="flex items-center gap-2.5 sm:gap-3">
-            {updateInfo?.has_update && !updateBannerDismissed && (
-              <div className="hidden sm:inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                <a
-                  href={updateInfo.release_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="点击前往 GitHub 查看新版本并自行升级"
-                  className="inline-flex items-center gap-1 hover:underline"
-                >
-                  <ArrowUpCircle className="w-3.5 h-3.5 text-amber-600" />
-                  <span>发现新版本 {updateInfo.latest_version}</span>
-                  <ExternalLink className="w-3 h-3 opacity-75" />
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setUpdateBannerDismissed(true)}
-                  title="本次会话暂不提醒"
-                  className="p-0.5 rounded-full hover:bg-amber-200/60 cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            )}
-
             {/* Theme Dropdown */}
             <div className="relative" ref={themeMenuRef}>
               <button
