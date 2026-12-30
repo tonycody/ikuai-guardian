@@ -46,16 +46,16 @@ LABEL org.opencontainers.image.title="ikuai-guardian" \
       org.opencontainers.image.source="https://github.com/tonycody/ikuai-guardian" \
       org.opencontainers.image.licenses="MIT"
 
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata su-exec \
     && addgroup -S guardian \
     && adduser -S -G guardian guardian \
     && mkdir -p /app/data \
-    && chown -R guardian:guardian /app
+    && chown -R guardian:guardian /app \
+    && printf '#!/bin/sh\nset -e\nmkdir -p /app/data\nchown -R guardian:guardian /app/data 2>/dev/null || true\nif su-exec guardian test -w /app/data 2>/dev/null; then\n  exec su-exec guardian /app/ikuai-guardian "$@"\nelse\n  exec /app/ikuai-guardian "$@"\nfi\n' > /usr/local/bin/docker-entrypoint.sh \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh
 
 WORKDIR /app
 COPY --from=backend-builder --chown=guardian:guardian /out/ikuai-guardian /app/ikuai-guardian
-
-USER guardian
 
 ENV TZ=Asia/Shanghai \
     IG_ADDR=:18680 \
@@ -66,4 +66,4 @@ ENV TZ=Asia/Shanghai \
 EXPOSE 18680
 VOLUME ["/app/data"]
 
-ENTRYPOINT ["/app/ikuai-guardian"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
