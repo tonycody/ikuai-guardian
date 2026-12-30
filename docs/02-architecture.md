@@ -3,24 +3,17 @@
 ## 1. 架构设计原则
 
 1. **应用编排 + 路由器底层执行（App-Orchestrated, Router-Enforced）**：
-   - 在爱快 4.0 路由器侧，为每条托管规则创建一条极简的全天（`00:00-23:59`, `1234567`）MAC 控制规则（`/api/v4.0/security/mac-rules`）。
-   - 由 `ikuai-guardian` 后端 `WatchRestEngine`（每 15 秒轮询）统一计算中国法定节假日、跨午夜时间窗、设备级多规则聚合以及动态观看/暂停/强制休息状态机，并通过幂等的 `PATCH /api/v4.0/security/mac-rules/{id}`（`enabled: "yes" | "no"`）精准驱动爱快内核态执行通断。
-2. **规则隔离与严格逆向清理（铁律）**：
-   - 所有托管规则统一使用短命名 `ig_<mac后6位>_<policy_id>`（严格 ≤ 15 字符以符合爱快 4.0 实机 `tagname` 长度限制），备注统一为 `ig_managed_p<id>`（规避爱快 `2005` 非法字符限制）。
-   - **逆向对称原则**：
-     - **删除路由器**：先按策略逐条删除爱快远端规则，再调用 `CleanupManagedRules` 按 `ig_` 前缀全量扫尾，最后级联删除本地设备、策略与状态；
-     - **删除设备**：先逐条删除该设备爱快规则，再按 `ig_<mac后6位>_` 前缀扫尾，最后级联删除本地记录；
-     - **删除规则**：先删除爱快对应规则，再删本地记录；
-     - **失败拦截保护**：远端清理失败默认中止删除并报错（HTTP 502），仅在用户二次确认携带 `?force=true` 时才允许仅删本地记录。
-3. **设备级多规则协同聚合**：
-   - 同一台设备上可能同时存在多条规则（例如：工作日允许时段 + 节假日允许时段 + 特定日期禁网时段）。
-   - 调度引擎在每个 Tick 内按 `router_id -> device_id` 分组聚合计算：
-     1. 只要命中任意一条 `block`（禁止上网）规则 → 窗口判定为禁止；
-     2. 否则若该设备存在 `allow`（允许上网）规则，命中任意一条 `allow` 规则即放行，全部未命中则禁止；
-     3. 在窗口放行状态下，仅对当前命中的规则推进计时循环状态机；若任意一条规则处于 `resting`（强制休息），设备整体断网；
-     4. 最终得出设备唯一的 `finalDeviceBlock` 决议，统一同步到该设备下的爱快规则，杜绝多条规则在同一设备上互相打架。
-4. **单机轻量化与可移植性**：
-   - 前端静态资源通过 Go `embed.FS` 内嵌进后端二进制，配合纯 Go SQLite（`glebarez/sqlite`，WAL 模式）实现零 CGO、单容器/单文件即开即用。
+   - 在爱快 4.0 路由器侧，为每条托管规则创建一条全天（`00:00-23:59`, `1234567`）MAC 访问控制规则（`/api/v4.0/security/mac-rules`）。
+   - 由后端 `WatchRestEngine`（每 15 秒轮询 `clients-online`）统一计算中国法定节假日、跨午夜时间窗、设备级多规则聚合、1 分钟滑动窗口峰值活跃判定以及使用/暂停/强制休息状态机。
+2. **边沿触发下发 + 3 分钟存在性对账**：
+   - **边沿触发（Edge-Triggered）**：仅当规则计算出的期望通断状态相对上次本系统下发状态发生变化（或服务启动首次对齐）时，才向爱快下发 `PATCH /security/mac-rules/{id}`；同一状态持续期间，若用户在爱快原生后台临时手动开关该规则，本系统尊重该手动操作，绝不强行覆盖纠偏。
+   - **存在性自愈对账**：每 3 分钟拉取一次爱快真实 MAC 规则列表（`GET /security/mac-rules`），校验规则是否真实存在于路由器上（规避爱快对不存在的 `rowid` 静默返回 `code=0` 的固件特性），若规则缺失则自动重建并更新 `rowid`。
+3. **规则隔离与严格逆向清理（铁律）**：
+   - 所有托管规则统一使用短命名 `ig_<mac后6位>_<policy_id>`（或手动断网规则 `ig_<mac后6位>_m`，均严格 ≤ 15 字符以符合爱快 `tagname` 长度限制），备注统一为 `ig_managed_p<id>` / `ig_manual_d<id>`（规避爱快 `2005` 非法字符限制）。
+   - 删除路由器、设备或规则时，先逆向删除爱快远端对应规则并按 `ig_` 前缀扫尾，远端失败默认中止并返回 HTTP 502（仅显式携带 `?force=true` 允许仅删本地）。
+4. **最高优先级手动覆盖与设备级多规则协同**：
+   - 若设备 `manual_mode` 为 `allow` 或 `block`，引擎跳过该设备全部规则执行；点击「禁止上网」时优先复用该设备已有的爱快 MAC 规则，避免同 MAC 规则冲突。
+   - 处于 `auto` 模式时，同一设备多条规则按设备级协同聚合：任意 `block` 命中或任意规则处于 `resting` 则断网；否则若存在 `allow` 规则，命中任意一条即放行。
 
 ---
 
@@ -32,26 +25,27 @@ flowchart TB
         UI["React 19 + TypeScript SPA\n(Tailwind CSS v4 / 浅色·深色·跟随系统)"]
     end
 
-    subgraph Backend["ikuai-guardian 后端服务（Go 1.23+ / Gin）"]
+    subgraph Backend["ikuai-guardian 后端服务（Go 1.23+ / Gin / 默认 :18680）"]
         API["HTTP API & 静态资源托管\n(/api/v1/* + embed.FS SPA)"]
         MW["中间件层\n(JWT 认证 / RBAC 角色鉴权)"]
 
         subgraph Handlers["业务控制器层 (handler)"]
             SetupAuth["Setup & Auth\n(初始化 / 30天记住密码)"]
             RouterH["RouterHandler\n(多路由 CRUD / 连通与MAC模式检测)"]
-            DeviceH["DeviceHandler\n(终端发现 / 受控设备 / 启停总开关)"]
-            PolicyH["PolicyHandler\n(四段式规则 CRUD / 同步)"]
+            DeviceH["DeviceHandler\n(终端发现 / 受控设备 / 总开关 / 手动允许禁止)"]
+            PolicyH["PolicyHandler\n(四段式规则 CRUD / 同步 / 计时重置)"]
             HolidayH["HolidayHandler\n(节假日查询 / 手动覆盖 / 触发同步)"]
-            ActivityH["ActivityHandler\n(执行动态 / 操作审计 / CSV导出 / 清理)"]
+            ActivityH["ActivityHandler\n(设备·规则·全局动态 / CSV导出 / 清理)"]
+            VersionH["VersionHandler\n(GitHub Releases/Tags 新版本检测 6h缓存)"]
         end
 
         subgraph Engine["后台调度引擎 (scheduler)"]
-            WatchEngine["WatchRestEngine (每15秒)\n跨午夜节假日 / 设备级聚合 / 观看休息状态机"]
+            WatchEngine["WatchRestEngine (每15秒)\n1m峰值滑动窗 / 跨午夜节假日 / 设备级聚合 / 边沿触发 / 3m存在性对账"]
             HolidaySync["HolidaySyncer (启动+每日)\nholiday-cn 多CDN同步 -> OnHolidaysChanged"]
         end
 
         Crypto["AES-256-GCM 凭据加密 (crypto)"]
-        SDK["爱快 4.0 SDK 适配层 (ikuai)\nBearer Auth / nil清洗 / MAC规则CRUD / ig_扫尾"]
+        SDK["爱快 4.0 SDK 适配层 (ikuai)\nKeep-Alive(10s) / EOF自动重试 / nil清洗 / ig_扫尾"]
         DB[("SQLite (WAL)\n./data/ikuai-guardian.db")]
         SecretFile[("持久化密钥\n./data/.jwt_secret")]
     end
@@ -59,6 +53,7 @@ flowchart TB
     subgraph External["外部与局域网依赖"]
         IKAPI["爱快 4.0 路由器 (/api/v4.0)\nclients-online/offline / mac-mode / mac-rules"]
         CDN["中国节假日数据源\nholiday-cn (多CDN冗余)"]
+        GH["GitHub API\nReleases / Tags 版本检测"]
     end
 
     UI -->|HTTP/HTTPS JSON| API
@@ -71,15 +66,16 @@ flowchart TB
     Engine --> SDK
     HolidaySync -->|HTTPS| CDN
     HolidaySync -->|热重算| WatchEngine
+    VersionH -->|HTTPS| GH
     SDK -->|HTTPS Bearer Token| IKAPI
     Backend -.-> SecretFile
 ```
 
 ---
 
-## 3. 核心状态机与执行时序
+## 3. 核心状态机与跨午夜判定
 
-### 3.1 观看-暂停-强制休息状态机（WatchRestEngine）
+### 3.1 使用-暂停-强制休息状态机（WatchRestEngine）
 
 ```mermaid
 stateDiagram-v2
@@ -87,14 +83,14 @@ stateDiagram-v2
     idle --> blocked_window: 进入非允许日期/时段
     blocked_window --> idle: 进入允许窗口(放行)
 
-    idle --> watching: 检测到在线且流量 >= 阈值
-    watching --> watching: 持续累加观看时长
-    watching --> paused: 设备关机或低于阈值(保留已看时长)
-    paused --> watching: 暂停 < 休息时长再开(继续累加)
-    paused --> idle: 暂停 >= 休息时长(观看时长清零)
+    idle --> watching: 过去1分钟峰值流量 >= 阈值
+    watching --> watching: 持续累加使用时长(含60s缓冲防抖)
+    watching --> paused: 连续低流量满60秒(保留已用时长)
+    paused --> watching: 离线 < 休息时长再活跃(继续累加)
+    paused --> idle: 离线 >= 休息时长(使用时长清零)
 
-    watching --> resting: 累计观看 >= 单次上限(自动断网)
-    resting --> resting: 强制休息倒计时中(保持断网)
+    watching --> resting: 累计使用 >= 单次上限(自动断网)
+    resting --> resting: 强制休息倒计时中(按绝对时间rest_until)
     resting --> idle: 休息时长届满(自动恢复并清零)
 
     watching --> blocked_window: 离开允许窗口(自动断网并清零)
@@ -102,10 +98,11 @@ stateDiagram-v2
     resting --> blocked_window: 离开允许窗口(保持断网)
 ```
 
-### 3.2 跨午夜时段节假日判定规则
-当规则配置跨午夜时段（如工作日 `22:00 ~ 07:00` 禁止上网）：
-- 当日 `22:00 ~ 23:59`：按 **当天** 的工作日/节假日/自定义日期区间判定；
-- 次日 `00:00 ~ 07:00`：按 **前一天（yesterday）** 的工作日/节假日/自定义日期区间判定（例如周五晚 22:00 开始的宵禁，在周六凌晨 02:00 依然按周五工作日属性继续生效）。
+### 3.2 服务重启与离线时长准确性保障
+- **状态持久化**：每次 Tick 将 `state`、`accumulated_watch_sec`、`accumulated_idle_sec`、`rest_until`、`last_tick_at` 持久化至 SQLite；
+- **强制休息期**：基于绝对时间戳 `rest_until` 判断，服务关闭 20 分钟后重启，首轮 Tick 1 秒内即可识别已休满并自动向爱快下发恢复放行；
+- **离线清零期**：离线/待机期间按真实经过时间 `now - last_tick_at` 累加（不截断为 120s），停服期间的离线时长同样精准计入；
+- **活跃使用期**：单次重启补算上限 120s，避免长时间停服误算使用时长。
 
 ---
 
@@ -144,8 +141,10 @@ erDiagram
         string alias
         string hostname
         string last_ip
-        string device_type "phone|tablet|pc|tv|other"
+        string device_type "phone|tablet|pc|tv|game|other"
         bool enabled "设备总开关"
+        string manual_mode "auto|allow|block(最高优先级)"
+        string manual_ikuai_rule_id "无策略时手动断网规则 rowid"
         bool is_protected
         bool is_online
         datetime last_seen_at
@@ -174,7 +173,7 @@ erDiagram
         int accumulated_idle_sec
         datetime rest_until
         bool last_active
-        int64 last_traffic_bps
+        int64 last_traffic_bps "1分钟滑动窗口峰值 B/s"
         datetime last_tick_at
     }
 
@@ -182,13 +181,13 @@ erDiagram
         uint id PK
         string date UK "YYYY-MM-DD"
         string day_type "holiday|workday"
-        string name
+        string note
         string source "auto|manual"
     }
 
     audit_logs {
         uint id PK
-        string category "operation|execution|auth"
+        string category "operation|execution"
         uint user_id
         string username
         uint router_id
@@ -210,12 +209,6 @@ erDiagram
 
 ## 5. 安全与交付架构
 
-### 5.1 认证、密钥与加密
-- **密码哈希**：`bcrypt` 加盐存储。
-- **持久化签名密钥**：优先读取 `IG_SECRET_KEY`；未配置时首次启动自动生成 32 字节随机十六进制密钥并写入 `./data/.jwt_secret`（权限 `0600`），重启不失效。
-- **路由器 Token 静态加密**：使用基于 `SecretKey`（SHA-256 派生 32 字节密钥）的 `AES-256-GCM` 算法加密存储，密文带 `enc:v1:` 前缀，解密时自动向后兼容旧版明文记录，前端永不返回明文 Token。
-- **MAC 模式安全防护**：测试路由器连通性时同时查询 `/security/mac-mode`，若路由器为白名单模式（`acl_mac=1`），前端给出显式告警而不静默修改路由器全局配置。
-
-### 5.2 部署与 CI/CD
-- **GHCR 镜像发布**：`.github/workflows/docker-publish.yml` 仅在推送 **不带 `v` 前缀的语义化版本标签**（如 `0.1.0`、`1.0.0`）或手动触发 `workflow_dispatch` 时构建 `linux/amd64` 与 `linux/arm64` 多架构镜像并推送至 `ghcr.io/<owner>/ikuai-guardian`，日常开发推送 `main` 分支不会产生垃圾镜像版本。
-- **Docker Compose 部署**：通过根目录 `docker-compose.yml` 挂载 `./data:/app/data`，内置 `tzdata` 默认 `TZ=Asia/Shanghai`，保障本地时间与节假日判断准确。
+- **凭据加密与密钥持久化**：未配置 `IG_SECRET_KEY` 时自动在 `./data/.jwt_secret` 生成并持久化 32 字节随机密钥；路由器 Token 采用 `AES-256-GCM`（`enc:v1:` 前缀）加密存储。
+- **Docker 权限自适应**：容器通过 `su-exec` 入口脚本在启动时自动 `chown -R guardian:guardian /app/data` 并降权运行（若宿主机文件系统不支持 `chown` 则平滑降级以 root 运行），彻底消除 SQLite 挂载目录权限报错。
+- **GHCR 镜像发布**：仅在推送不带 `v` 前缀的语义化版本标签（如 `0.1.2`）或手动触发 `workflow_dispatch` 时构建 `linux/amd64` + `linux/arm64` 多架构镜像。

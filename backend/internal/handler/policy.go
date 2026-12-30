@@ -67,7 +67,7 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 		return
 	}
 	if device.IsProtected && (req.PolicyType == "block" || req.PolicyType == "watch_rest") {
-		Err(c, http.StatusForbidden, "该设备已开启防误锁保护，禁止创建断网或观影休息断网规则")
+		Err(c, http.StatusForbidden, "该设备已开启防误锁保护，禁止创建断网或上网管控规则")
 		return
 	}
 	if req.PolicyType == "qos" && req.UploadKbps <= 0 && req.DownloadKbps <= 0 {
@@ -78,7 +78,7 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 	var extraConfig string
 	if req.PolicyType == "watch_rest" {
 		if req.WatchRestConfig == nil {
-			Err(c, http.StatusBadRequest, "请填写观影休息策略配置")
+			Err(c, http.StatusBadRequest, "请填写上网管控规则配置")
 			return
 		}
 		cfg := *req.WatchRestConfig
@@ -220,7 +220,7 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 		_ = h.db.Preload("WatchRestState").First(&policy, policy.ID).Error
 		rid, did := device.RouterID, device.ID
 		recordOperation(h.db, c, &rid, &did, device.Alias, "policy.create", "policy", fmt.Sprintf("%d", policy.ID),
-			fmt.Sprintf("为设备「%s」创建观影休息规则「%s」", device.Alias, policy.Name))
+			fmt.Sprintf("为设备「%s」创建上网管控规则「%s」", device.Alias, policy.Name))
 		OK(c, policy)
 		return
 	}
@@ -420,7 +420,7 @@ func (h *PolicyHandler) Toggle(c *gin.Context) {
 	OK(c, policy)
 }
 
-// ResetWatchRestState 手动重置观影休息计时并解除当前强制休息状态。
+// ResetWatchRestState 手动重置使用/休息计时并解除当前强制休息状态。
 func (h *PolicyHandler) ResetWatchRestState(c *gin.Context) {
 	var policy domain.ControlPolicy
 	if err := h.db.Where("id = ? AND device_id = ?", c.Param("policyId"), c.Param("id")).First(&policy).Error; err != nil {
@@ -428,7 +428,7 @@ func (h *PolicyHandler) ResetWatchRestState(c *gin.Context) {
 		return
 	}
 	if policy.PolicyType != "watch_rest" {
-		Err(c, http.StatusBadRequest, "仅观影休息规则支持重置计时")
+		Err(c, http.StatusBadRequest, "仅支持计时循环规则重置计时")
 		return
 	}
 
@@ -447,7 +447,7 @@ func (h *PolicyHandler) ResetWatchRestState(c *gin.Context) {
 	_ = h.db.First(&dev, policy.DeviceID).Error
 	rid, did := policy.RouterID, policy.DeviceID
 	recordOperation(h.db, c, &rid, &did, dev.Alias, "policy.reset", "policy", fmt.Sprintf("%d", policy.ID),
-		fmt.Sprintf("手动重置设备「%s」规则「%s」的观看/休息计时", dev.Alias, policy.Name))
+		fmt.Sprintf("手动重置设备「%s」规则「%s」的使用/休息计时", dev.Alias, policy.Name))
 	OK(c, policy)
 }
 

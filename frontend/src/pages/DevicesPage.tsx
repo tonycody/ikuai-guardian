@@ -618,7 +618,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     setMsg(null)
     try {
       await apiRequest(`/devices/${p.device_id}/policies/${p.id}/reset-state`, { method: 'POST' })
-      setMsg({ type: 'ok', text: `已重置规则「${p.name}」的观看与休息计时` })
+      setMsg({ type: 'ok', text: `已重置规则「${p.name}」的使用与休息计时` })
       await loadAll()
     } catch (err) {
       setMsg({ type: 'err', text: err instanceof Error ? err.message : '重置失败' })
@@ -1085,7 +1085,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                                   <button
                                     type="button"
                                     onClick={() => handleResetWatchRest(p)}
-                                    title="重置观看/休息计时并立即恢复"
+                                    title="重置使用/休息计时并立即恢复"
                                     className="p-1.5 rounded-lg bg-sky-100 text-sky-800 hover:bg-sky-200 cursor-pointer"
                                   >
                                     <RotateCcw className="w-3.5 h-3.5" />

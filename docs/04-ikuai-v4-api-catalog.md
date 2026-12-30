@@ -318,5 +318,8 @@
    - `tagname` 长度必须控制在 **≤ 15 字符**（如 `ig_391021_3`），否则返回 `3001: 参数错误: tagname`；
    - `comment` 不允许包含空格、`[`、`]`、`=` 等符号（如 `ig_managed_p3`），否则返回 `2005: Invalid characters`。
 3. **MAC 过滤模式检查**：`GET /api/v4.0/security/mac-mode` 返回 `acl_mac`（`0`=黑名单，`1`=白名单）；本系统在测试连通时自动检测并在白名单模式下向用户发出告警。
-4. **规则启停与逆向清理**：`PATCH /api/v4.0/security/mac-rules/{id}`（`{"enabled":"yes"|"no"}`）与 `DELETE /api/v4.0/security/mac-rules/{id}` 实机工作正常，配合 `ig_` 前缀可安全实现无残留逆向清理。
-5. **爱快后台快捷跳转**：MAC 访问控制页面路径为 `<router_base_url>/#/macAccessControl`，前端规则卡片已支持一键直达。
+4. **规则启停与静默成功陷阱（重要）**：
+   - `PATCH /api/v4.0/security/mac-rules/{id}` 对**已不存在的 `id`** 也会静默返回 `code: 0`，不可仅凭 `PATCH` 返回成功判定规则存在；本系统通过每 3 分钟拉取 `GET /security/mac-rules` 做存在性真值对账。
+   - 同一 MAC 地址在 MAC 访问控制中不可重复创建冲突规则，本系统在手动强制断网时优先复用已有策略规则。
+5. **Keep-Alive 短超时特性**：爱快 4.0 嵌入式 Web 服务 Keep-Alive 超时较短（约 10~15 秒），客户端复用超长空闲连接会报 `EOF`；SDK 已将 `IdleConnTimeout` 设为 `10s` 并为幂等请求增加遇 `EOF` 自动清池重试。
+6. **爱快后台快捷跳转**：MAC 访问控制页面路径为 `<router_base_url>/#/macAccessControl`，前端规则卡片已支持一键直达。

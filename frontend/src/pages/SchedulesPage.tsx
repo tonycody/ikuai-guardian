@@ -170,8 +170,8 @@ export function SchedulesPage({ user }: { user: UserInfo }) {
               onChange={(e) => setDayType(e.target.value as 'holiday' | 'workday')}
               className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
             >
-              <option value="holiday">节假日（允许观影）</option>
-              <option value="workday">调休工作日（禁止观影）</option>
+              <option value="holiday">节假日</option>
+              <option value="workday">调休工作日</option>
             </select>
           </div>
           <div className="flex-1 min-w-44">

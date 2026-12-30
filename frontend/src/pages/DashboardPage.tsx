@@ -98,7 +98,7 @@ export function DashboardPage({ user }: { user: UserInfo }) {
             <div>
               <p className="font-medium text-slate-900 text-sm">2. 同步设备并开启家长控制</p>
               <p className="text-xs text-slate-500 mt-1">
-                按「路由 + 设备」维度纳管终端，配置断网、QoS 限速与观影休息策略
+                按「路由 + 设备」维度纳管终端，配置允许/禁止上网时段、可选计时循环与最高优先级手动控制
               </p>
             </div>
             <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
