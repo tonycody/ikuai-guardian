@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* 全局深色主题语义适配，确保所有页面、卡片、弹窗与表单统一高对比度 */
+/* 全局深色主题语义适配：覆盖全部页面、卡片、子卡片、徽章、弹窗、按钮与表单，确保 WCAG 高对比度 */
 html.dark {
   color-scheme: dark;
 }
@@ -11,13 +11,17 @@ html.dark body {
   color: #e2e8f0;
 }
 
+/* 基础表面层级：页面底色 #0b1120 -> 主卡片 #111827 -> 嵌套子卡片 #172033 -> 控件底 #1e293b */
+html.dark .bg-slate-50 {
+  background-color: #0b1120;
+}
+
 html.dark .bg-white {
   background-color: #111827;
 }
 
-html.dark .bg-slate-50,
 html.dark .bg-slate-50\/70 {
-  background-color: #0f172a;
+  background-color: #172033;
 }
 
 html.dark .bg-slate-100 {
@@ -26,14 +30,34 @@ html.dark .bg-slate-100 {
 
 html.dark .bg-slate-200,
 html.dark .bg-slate-200\/70 {
-  background-color: #1e293b;
+  background-color: #273549;
 }
 
+html.dark .bg-slate-300 {
+  background-color: #334155;
+}
+
+/* 深色模式下的深色主按钮（如「新增规则」「测试连通」「全部路由」）提升对比度 */
+html.dark .bg-slate-900 {
+  background-color: #334155;
+  color: #f8fafc;
+}
+
+html.dark .border-slate-900 {
+  border-color: #475569;
+}
+
+html.dark .bg-slate-900\/50 {
+  background-color: rgba(2, 6, 23, 0.72);
+}
+
+/* 边框与分隔线 */
 html.dark .border-slate-100 {
   border-color: #1e293b;
 }
 
 html.dark .border-slate-200,
+html.dark .border-slate-200\/70,
 html.dark .border-slate-300 {
   border-color: #334155;
 }
@@ -43,6 +67,7 @@ html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
   border-color: #1e293b;
 }
 
+/* 中性文字层级 */
 html.dark .text-slate-900 {
   color: #f8fafc;
 }
@@ -63,41 +88,26 @@ html.dark .text-slate-500 {
   color: #94a3b8;
 }
 
-html.dark .bg-teal-50,
-html.dark .bg-teal-50\/40 {
-  background-color: rgba(13, 148, 136, 0.14);
+html.dark .text-slate-400 {
+  color: #64748b;
 }
 
-html.dark .border-teal-200,
-html.dark .border-teal-200\/70 {
-  border-color: rgba(20, 184, 166, 0.35);
-}
-
-html.dark .text-teal-800,
-html.dark .text-teal-700 {
-  color: #5eead4;
-}
-
-html.dark .bg-rose-50,
-html.dark .bg-rose-50\/40 {
-  background-color: rgba(225, 29, 72, 0.14);
-}
-
-html.dark .border-rose-200 {
-  border-color: rgba(244, 63, 94, 0.35);
-}
-
-html.dark .text-rose-700,
-html.dark .text-rose-800 {
-  color: #fda4af;
-}
-
-html.dark .bg-emerald-50 {
+/* Emerald（允许 / 启用 / 成功） */
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/30 {
   background-color: rgba(16, 185, 129, 0.14);
 }
 
+html.dark .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.22);
+}
+
 html.dark .border-emerald-200 {
-  border-color: rgba(16, 185, 129, 0.35);
+  border-color: rgba(16, 185, 129, 0.38);
+}
+
+html.dark .text-emerald-900 {
+  color: #a7f3d0;
 }
 
 html.dark .text-emerald-800,
@@ -105,22 +115,129 @@ html.dark .text-emerald-700 {
   color: #6ee7b7;
 }
 
+/* Teal（允许上网模式 / 空闲待机） */
+html.dark .bg-teal-50,
+html.dark .bg-teal-50\/40,
+html.dark .bg-teal-50\/70 {
+  background-color: rgba(20, 184, 166, 0.14);
+}
+
+html.dark .bg-teal-100 {
+  background-color: rgba(20, 184, 166, 0.22);
+}
+
+html.dark .border-teal-200,
+html.dark .border-teal-200\/70 {
+  border-color: rgba(20, 184, 166, 0.38);
+}
+
+html.dark .text-teal-900 {
+  color: #99f6e4;
+}
+
+html.dark .text-teal-800,
+html.dark .text-teal-700 {
+  color: #5eead4;
+}
+
+/* Rose（禁止上网 / 断网 / 错误） */
+html.dark .bg-rose-50,
+html.dark .bg-rose-50\/40,
+html.dark .bg-rose-50\/70 {
+  background-color: rgba(244, 63, 94, 0.14);
+}
+
+html.dark .bg-rose-100 {
+  background-color: rgba(244, 63, 94, 0.22);
+}
+
+html.dark .border-rose-200 {
+  border-color: rgba(244, 63, 94, 0.38);
+}
+
+html.dark .text-rose-900 {
+  color: #fecdd3;
+}
+
+html.dark .text-rose-800,
+html.dark .text-rose-700 {
+  color: #fda4af;
+}
+
+html.dark .text-rose-600 {
+  color: #fb7185;
+}
+
+/* Amber（暂停待机 / 告警 / 默认标记 / 新版本） */
+html.dark .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.15);
+}
+
+html.dark .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.22);
+}
+
+html.dark .bg-amber-200 {
+  background-color: rgba(245, 158, 11, 0.32);
+}
+
+html.dark .border-amber-200 {
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+html.dark .text-amber-900 {
+  color: #fde68a;
+}
+
+html.dark .text-amber-800,
+html.dark .text-amber-700 {
+  color: #fcd34d;
+}
+
+/* Sky（路由器标签 / 爱快规则链接 / 预览提示） */
 html.dark .bg-sky-50 {
   background-color: rgba(14, 165, 233, 0.14);
 }
 
-html.dark .border-sky-200 {
-  border-color: rgba(56, 189, 248, 0.35);
+html.dark .bg-sky-100 {
+  background-color: rgba(14, 165, 233, 0.22);
 }
 
+html.dark .bg-sky-200 {
+  background-color: rgba(14, 165, 233, 0.32);
+}
+
+html.dark .border-sky-200 {
+  border-color: rgba(56, 189, 248, 0.38);
+}
+
+html.dark .text-sky-800,
 html.dark .text-sky-700 {
   color: #7dd3fc;
 }
 
-html.dark .bg-amber-50 {
-  background-color: rgba(245, 158, 11, 0.14);
+/* Indigo & Purple（审计动作徽章） */
+html.dark .bg-indigo-50 {
+  background-color: rgba(99, 102, 241, 0.15);
 }
 
+html.dark .bg-indigo-100 {
+  background-color: rgba(99, 102, 241, 0.24);
+}
+
+html.dark .text-indigo-700 {
+  color: #a5b4fc;
+}
+
+html.dark .bg-purple-100 {
+  background-color: rgba(168, 85, 247, 0.24);
+}
+
+html.dark .text-purple-700 {
+  color: #d8b4fe;
+}
+
+/* Hover 态适配，杜绝深色模式下悬停闪白 */
 html.dark .hover\:bg-slate-50:hover,
 html.dark .hover\:bg-slate-100:hover {
   background-color: #1e293b;
@@ -130,16 +247,49 @@ html.dark .hover\:bg-slate-200:hover {
   background-color: #334155;
 }
 
+html.dark .hover\:bg-slate-300:hover {
+  background-color: #475569;
+}
+
+html.dark .hover\:bg-slate-800:hover {
+  background-color: #475569;
+}
+
 html.dark .hover\:text-slate-900:hover {
   color: #f8fafc;
 }
 
+html.dark .hover\:bg-emerald-50:hover {
+  background-color: rgba(16, 185, 129, 0.22);
+}
+
+html.dark .hover\:bg-rose-50:hover,
+html.dark .hover\:bg-rose-100:hover {
+  background-color: rgba(244, 63, 94, 0.24);
+}
+
+html.dark .hover\:bg-sky-100:hover,
+html.dark .hover\:bg-sky-200:hover {
+  background-color: rgba(14, 165, 233, 0.30);
+}
+
+html.dark .hover\:bg-amber-100:hover,
+html.dark .hover\:bg-amber-200:hover {
+  background-color: rgba(245, 158, 11, 0.30);
+}
+
+/* 表单控件 */
 html.dark input,
 html.dark select,
 html.dark textarea {
   background-color: #0f172a;
   color: #f1f5f9;
   border-color: #334155;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b;
 }
 
 html.dark input:disabled,
