@@ -506,7 +506,13 @@ export function DevicesPage({ user }: { user: UserInfo }) {
       setCycleEnabled(cycleOn)
       setWatchLimitMin(cfg.watch_limit_min > 0 ? cfg.watch_limit_min : 40)
       setRestDurationMin(cfg.rest_duration_min > 0 ? cfg.rest_duration_min : 15)
-      setActiveThresholdKBps(cfg.active_threshold_kbps ?? 50)
+      setActiveThresholdKBps(
+        cycleOn
+          ? (cfg.active_threshold_kbps ?? 50)
+          : cfg.active_threshold_kbps > 0
+            ? cfg.active_threshold_kbps
+            : 50,
+      )
     }
   }
 
