@@ -18,7 +18,7 @@ FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS backend-builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
-ARG VERSION=0.1.0
+ARG VERSION=0.1.1
 ARG COMMIT=none
 
 WORKDIR /src/backend
