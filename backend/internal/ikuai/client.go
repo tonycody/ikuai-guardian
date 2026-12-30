@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -78,7 +79,7 @@ func NewClient(baseURL, token string) *Client {
 				TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // 路由器本地管理口常为自签名证书
 				MaxIdleConns:        16,
 				MaxIdleConnsPerHost: 4,
-				IdleConnTimeout:     90 * time.Second,
+				IdleConnTimeout:     10 * time.Second,
 			},
 		},
 	}
@@ -487,29 +488,61 @@ func toInt64(v any) int64 {
 	}
 }
 
+func isStaleConnErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "eof") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe")
+}
+
 func (c *Client) do(ctx context.Context, method, fullURL string, body any) (json.RawMessage, error) {
-	var bodyReader io.Reader
+	var bodyBytes []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
 		}
-		bodyReader = bytes.NewReader(b)
+		bodyBytes = b
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
+	maxAttempts := 1
+	if method != http.MethodPost {
+		// 爱快嵌入式 Web 服务 Keep-Alive 超时较短，复用半关闭连接偶发 EOF，幂等请求自动清池重试 1 次
+		maxAttempts = 2
 	}
 
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request ikuai failed: %w", err)
+	var resp *http.Response
+	var reqErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		var bodyReader io.Reader
+		if bodyBytes != nil {
+			bodyReader = bytes.NewReader(bodyBytes)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		if c.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.Token)
+		}
+
+		resp, reqErr = c.http.Do(req)
+		if reqErr == nil {
+			break
+		}
+		if attempt+1 < maxAttempts && isStaleConnErr(reqErr) {
+			c.http.CloseIdleConnections()
+			continue
+		}
+		return nil, fmt.Errorf("request ikuai failed: %w", reqErr)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
