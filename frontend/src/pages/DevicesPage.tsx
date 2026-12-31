@@ -573,13 +573,13 @@ export function DevicesPage({ user }: { user: UserInfo }) {
         setMsg({
           type: 'ok',
           text: wasEditing
-            ? `规则「${saved.name}」已更新并重新同步至爱快路由器`
-            : `规则「${saved.name}」已保存并同步至爱快路由器`,
+            ? `规则「${saved.name}」已更新并重新同步`
+            : `规则「${saved.name}」已保存并同步`,
         })
       } else {
         setMsg({
           type: 'err',
-          text: `规则已保存到本地，但下发爱快失败：${saved.sync_error || '请检查路由连通性后重试同步'}`,
+          text: `规则已保存到本地，但同步失败：${saved.sync_error || '请检查路由连通性后重试同步'}`,
         })
       }
       await loadAll()
@@ -992,24 +992,33 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                                 </span>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <span
-                                  className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                                    p.sync_status === 'synced'
-                                      ? 'bg-emerald-100 text-emerald-700'
-                                      : 'bg-amber-100 text-amber-800'
-                                  }`}
-                                >
-                                  {p.sync_status === 'synced' ? '已同步爱快' : '待同步/失败'}
-                                </span>
+                                {p.sync_status !== 'synced' && (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                                      p.sync_status === 'failed'
+                                        ? 'bg-rose-100 text-rose-700'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {p.sync_status === 'failed' ? '同步失败' : '待同步'}
+                                  </span>
+                                )}
                                 {p.ikuai_tagname && d.router_base_url && (
                                   <a
                                     href={`${d.router_base_url}/#/macAccessControl`}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     onClick={(e) => e.stopPropagation()}
-                                    title={`点击跳转到爱快管理后台查看规则 ${p.ikuai_tagname}`}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
+                                    title={
+                                      p.sync_status === 'synced'
+                                        ? `已同步 · 点击前往路由后台查看规则 ${p.ikuai_tagname}`
+                                        : `点击前往路由后台查看规则 ${p.ikuai_tagname}`
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-mono bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
                                   >
+                                    {p.sync_status === 'synced' && (
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                    )}
                                     {p.ikuai_tagname}
                                     <ExternalLink className="w-3 h-3" />
                                   </a>
@@ -1102,7 +1111,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                                   <button
                                     type="button"
                                     onClick={() => handleSyncPolicy(p)}
-                                    title="重试同步到爱快"
+                                    title="重试同步"
                                     className="p-1.5 rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer"
                                   >
                                     <RefreshCw className="w-3.5 h-3.5" />
@@ -1708,8 +1717,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     {savingPolicy
                       ? '正在保存并同步...'
                       : editingPolicy
-                        ? '保存修改并同步到爱快'
-                        : '保存并同步到爱快'}
+                        ? '保存修改并同步'
+                        : '保存并同步'}
                   </button>
                 </div>
               </form>
