@@ -275,20 +275,9 @@ func EvaluateWatchRestStepWithWindow(
 		restDurationSec = 15 * 60
 	}
 
-	// 视频流播放防抖缓冲期（60 秒）：流媒体（如电视看视频）按分片突发性下载，
-	// 两次缓冲间隔（通常 15~45 秒）流量会短暂低于阈值，60 秒内保持 watching 状态不闪黄，
-	// 若 60 秒内恢复活跃则补计这段缓冲播放时长；超过 60 秒仍无流量才判定为真正关机/暂停进入 paused。
-	graceSec := 60
-	if restDurationSec < graceSec {
-		graceSec = restDurationSec
-	}
-
-	// 4. 允许窗口内：根据设备当前是否活跃观看更新累计时长
+	// 4. 允许窗口内：根据过去 1 分钟滑动峰值是否达标（isActive）更新累计使用时长
+	// （1 分钟滑动窗口已覆盖视频流媒体缓存间隙，此处不再叠加第二层 60s 防抖，避免峰值已低于阈值却仍显示“正在使用”）
 	if isActive {
-		// 若此前处于短时缓冲间隔内（< graceSec）重新检测到流量，说明一直在播放已缓冲视频，补计这段缓冲时长
-		if state.State == "watching" && state.AccumulatedIdleSec > 0 && state.AccumulatedIdleSec < graceSec {
-			state.AccumulatedWatchSec += state.AccumulatedIdleSec
-		}
 		state.AccumulatedIdleSec = 0
 		state.AccumulatedWatchSec += watchDeltaSec
 		if state.AccumulatedWatchSec >= watchLimitSec {
@@ -303,19 +292,16 @@ func EvaluateWatchRestStepWithWindow(
 		return false
 	}
 
-	// 5. 设备未在观看（关机、待机或视频分片缓冲间隙）：使用真实经过时长 rawDeltaSec
+	// 5. 过去 1 分钟峰值已低于设定阈值（或设备离线）：使用真实经过时长 rawDeltaSec 累计离线清零时长
 	if state.AccumulatedWatchSec > 0 {
 		state.AccumulatedIdleSec += rawDeltaSec
 		if state.AccumulatedIdleSec >= restDurationSec {
-			// 关闭/空闲达到或超过休息时长：观看时间清零，下次打开从头计算
+			// 关闭/空闲达到或超过休息时长：使用时间清零，下次活跃从头计算
 			state.AccumulatedWatchSec = 0
 			state.AccumulatedIdleSec = 0
 			state.State = "idle"
-		} else if state.State == "watching" && state.AccumulatedIdleSec < graceSec {
-			// 短时低于阈值（< 60 秒）：保持 watching 状态避免界面绿/黄频繁闪烁
-			state.State = "watching"
 		} else {
-			// 连续低流量达到 60 秒且未满休息时长：进入 paused，保留已观看时长
+			// 未满休息时长：立即切入 paused，保留已使用时长
 			state.State = "paused"
 		}
 	} else {

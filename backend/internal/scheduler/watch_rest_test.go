@@ -276,45 +276,48 @@ func TestWatchRest_MultiRuleDeviceCoexistence(t *testing.T) {
 }
 
 func TestWatchRest_StreamingBufferingDebounce(t *testing.T) {
-	// 场景：智能电视播放流媒体视频时，每 15 秒轮询会出现 30 秒低流量缓冲间隙，不应在 watching 和 paused 间闪烁，且应连续计入观看时长
+	// 场景：结合 1 分钟滑动窗口峰值，流媒体 30s 缓冲间隙仍保持 watching；
+	// 一旦 1 分钟峰值跌破 50KB/s 阈值（如 500 B/s），立即切入 paused，不再残留旧的二次 60s 防抖。
 	cfg := domain.WatchRestConfig{
-		ActionMode:      "allow",
-		ApplyHoliday:    true,
-		AllDay:          true,
-		CycleEnabled:    true,
-		WatchLimitMin:   40,
-		RestDurationMin: 15,
+		ActionMode:          "allow",
+		ApplyHoliday:        true,
+		AllDay:              true,
+		CycleEnabled:        true,
+		WatchLimitMin:       40,
+		RestDurationMin:     15,
+		ActiveThresholdKBps: 50,
 	}
+	thresholdBytes := int64(cfg.ActiveThresholdKBps) * 1024
+	eng := NewWatchRestEngine(nil, "", 15*time.Second)
 
 	t0 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.Local)
 	st := &domain.WatchRestState{State: "idle", LastTickAt: &t0}
 
-	// 15s 活跃下载视频分片 -> watching, 15s
+	// t1 (+15s): 1.4 MB/s 下载视频分片 -> 1m 峰值达标 -> watching, 15s
 	t1 := t0.Add(15 * time.Second)
-	EvaluateWatchRestStep(st, cfg, t1, true, true, 1400*1024)
+	p1 := eng.recordTrafficSample1m(1, t1, 1400*1024)
+	EvaluateWatchRestStep(st, cfg, t1, true, p1 >= thresholdBytes, p1)
 	if st.State != "watching" || st.AccumulatedWatchSec != 15 {
 		t.Fatalf("t1 expected watching 15s, got %s %ds", st.State, st.AccumulatedWatchSec)
 	}
 
-	// 连续 30s 播放已缓冲内容（低流量）-> 仍在 60s 防抖期内，保持 watching 不闪黄
+	// t2 (+45s): 缓存播放中仅 500 B/s，但 1 分钟滑动窗口内峰值仍为 1.4 MB/s -> 保持 watching，累计 45s
 	t2 := t1.Add(30 * time.Second)
-	EvaluateWatchRestStep(st, cfg, t2, true, false, 5*1024)
-	if st.State != "watching" {
-		t.Fatalf("t2 expected stay watching during 30s buffer gap, got %s", st.State)
+	p2 := eng.recordTrafficSample1m(1, t2, 500)
+	EvaluateWatchRestStep(st, cfg, t2, true, p2 >= thresholdBytes, p2)
+	if st.State != "watching" || st.AccumulatedWatchSec != 45 {
+		t.Fatalf("t2 expected watching 45s, got %s %ds", st.State, st.AccumulatedWatchSec)
 	}
 
-	// 15s 后再次下载下一段分片 -> 补计刚才的 30s 播放时长 + 本次 15s = 60s
-	t3 := t2.Add(15 * time.Second)
-	EvaluateWatchRestStep(st, cfg, t3, true, true, 1200*1024)
-	if st.State != "watching" || st.AccumulatedWatchSec != 60 {
-		t.Fatalf("t3 expected watching 60s, got %s %ds", st.State, st.AccumulatedWatchSec)
+	// t3 (t1+65s): 旧峰值滑出 1 分钟窗口，1 分钟峰值变为 500 B/s (< 51200 B/s) -> 立即转 paused，绝不显示“正在使用 500 B/s”
+	t3 := t1.Add(65 * time.Second)
+	p3 := eng.recordTrafficSample1m(1, t3, 500)
+	if p3 >= thresholdBytes {
+		t.Fatalf("expected 1m peak %d < threshold %d", p3, thresholdBytes)
 	}
-
-	// 真正关机超过 60s -> 转为 paused，且不虚增观看时长
-	t4 := t3.Add(65 * time.Second)
-	EvaluateWatchRestStep(st, cfg, t4, true, false, 0)
-	if st.State != "paused" || st.AccumulatedWatchSec != 60 || st.AccumulatedIdleSec != 65 {
-		t.Fatalf("t4 expected paused watch=60s idle=65s, got %s watch=%ds idle=%ds", st.State, st.AccumulatedWatchSec, st.AccumulatedIdleSec)
+	EvaluateWatchRestStep(st, cfg, t3, true, p3 >= thresholdBytes, p3)
+	if st.State != "paused" || st.AccumulatedWatchSec != 45 {
+		t.Fatalf("t3 expected immediate paused watch=45s, got %s watch=%ds", st.State, st.AccumulatedWatchSec)
 	}
 }
 
