@@ -483,7 +483,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
 
   const startEditPolicy = (p: ControlPolicy) => {
     setEditingPolicy(p)
-    setPolicyName(p.name)
+    const isAutoName = /^(允许上网|禁止上网)(规则|（用\d+分休\d+分）)$/.test(p.name.trim())
+    setPolicyName(isAutoName ? '' : p.name)
     const cfg = parseWatchRestConfig(p.extra_config)
     if (cfg) {
       setActionMode(cfg.action_mode === 'block' ? 'block' : 'allow')
@@ -1436,7 +1437,9 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       value={policyName}
                       onChange={(e) => setPolicyName(e.target.value)}
                       placeholder={
-                        actionMode === 'allow' ? '例如：节假日限时上网' : '例如：工作日夜间断网'
+                        cycleEnabled
+                          ? `留空自动生成：${actionMode === 'allow' ? '允许上网' : '禁止上网'}（用${watchLimitMin}分休${restDurationMin}分）`
+                          : `留空自动生成：${actionMode === 'allow' ? '允许上网规则' : '禁止上网规则'}`
                       }
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                     />
