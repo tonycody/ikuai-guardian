@@ -83,9 +83,9 @@ stateDiagram-v2
     idle --> blocked_window: 进入非允许日期/时段
     blocked_window --> idle: 进入允许窗口(放行)
 
-    idle --> watching: 过去1分钟峰值流量 >= 阈值
-    watching --> watching: 持续累加使用时长(1分钟滑动峰值保活)
-    watching --> paused: 1分钟峰值跌破阈值(立即保留已用时长)
+    idle --> watching: 过去1分钟真实均速 >= 阈值
+    watching --> watching: 持续累加使用时长(1分钟累计流量差值均速)
+    watching --> paused: 1分钟均速跌破阈值(立即保留已用时长)
     paused --> watching: 离线 < 休息时长再活跃(继续累加)
     paused --> idle: 离线 >= 休息时长(使用时长清零)
 

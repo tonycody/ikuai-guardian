@@ -147,6 +147,51 @@ func (c *Client) ListOnlineClients(ctx context.Context, limit int) ([]Discovered
 	return result, nil
 }
 
+// ListClientsTrafficSummary 拉取爱快 4.0 终端累计流量汇总（按大写 MAC 聚合总字节数），
+// 用于计算过去 1 分钟内的真实平均速率（Δbytes / Δt），避免瞬时采样盲区与待机单秒尖峰误判。
+func (c *Client) ListClientsTrafficSummary(ctx context.Context, limit int) (map[string]int64, error) {
+	if limit <= 0 {
+		limit = 300
+	}
+	raw, err := c.Get(ctx, "/monitoring/clients-traffic-summary", map[string]string{
+		"page":  "1",
+		"limit": strconv.Itoa(limit),
+	})
+	if err != nil {
+		return nil, err
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		var wrapped struct {
+			Data []map[string]any `json:"data"`
+			List []map[string]any `json:"list"`
+		}
+		if err2 := json.Unmarshal(raw, &wrapped); err2 == nil {
+			if len(wrapped.Data) > 0 {
+				rows = wrapped.Data
+			} else {
+				rows = wrapped.List
+			}
+		}
+	}
+	totals := make(map[string]int64, len(rows))
+	for _, r := range rows {
+		mac := strings.ToUpper(strings.TrimSpace(toString(r["mac"])))
+		if mac == "" {
+			continue
+		}
+		total := toInt64(r["sum_total"])
+		if total <= 0 {
+			total = toInt64(r["sum_total_up"]) + toInt64(r["sum_total_down"])
+		}
+		if total <= 0 {
+			total = toInt64(r["total_up"]) + toInt64(r["total_down"])
+		}
+		totals[mac] += total
+	}
+	return totals, nil
+}
+
 // ListClients 拉取爱快 4.0 在线与离线 IPv4 客户端并按 MAC 去重合并。
 func (c *Client) ListClients(ctx context.Context, limit int) ([]DiscoveredClient, error) {
 	if limit <= 0 {

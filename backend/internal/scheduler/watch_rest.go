@@ -320,13 +320,15 @@ type cachedRouterClient struct {
 }
 
 type trafficSample struct {
-	at  time.Time
-	bps int64
+	at         time.Time
+	totalBytes int64
+	hasTotal   bool
+	instantBps int64
 }
 
 // WatchRestEngine 后台定时评估引擎，每 15 秒轮询在线状态并驱动爱快 4.0 MAC 规则启停。
-// 内部按路由器复用 HTTP Keep-Alive 连接池，每 3 分钟做一次爱快真实规则列表全量防漂移对账。
-// 设备活跃判定基于过去 1 分钟（60 秒）滑动窗口内的峰值流量，只要 1 分钟内有超过设定阈值的流量即视为正在使用。
+// 内部按路由器复用 HTTP Keep-Alive 连接池，每 3 分钟做一次爱快真实规则列表存在性对账。
+// 设备活跃判定基于过去 1 分钟（60 秒）滑动窗口内的真实平均速率（优先用爱快累计流量差值 Δbytes/Δt，不支持时自动降级为 1 分钟采样均值）。
 type WatchRestEngine struct {
 	db              *gorm.DB
 	secretKey       string
@@ -353,26 +355,61 @@ func NewWatchRestEngine(db *gorm.DB, secretKey string, interval time.Duration) *
 	}
 }
 
-// recordTrafficSample1m 记录设备当前采样速率并返回过去 1 分钟（60 秒）窗口内的峰值速率（B/s）。
-func (e *WatchRestEngine) recordTrafficSample1m(deviceID uint, now time.Time, currentBps int64) int64 {
-	cutoff := now.Add(-60 * time.Second)
+// recordTrafficAvg1m 记录设备当前流量采样并返回过去 1 分钟（60 秒）滑动窗口内的真实平均速率（B/s）：
+// 1. 若爱快返回了累计流量（hasTotal=true），用「当前累计字节 - 窗口最早累计字节 / 实际经过秒数」计算真实均速，一字节不漏且天然过滤待机单秒尖峰；
+// 2. 若路由器重置计数导致累计值变小，自动重置窗口基线；
+// 3. 若当前固件未返回累计流量，平滑降级为过去 1 分钟内瞬时采样速率的算术平均值。
+func (e *WatchRestEngine) recordTrafficAvg1m(deviceID uint, now time.Time, hasTotal bool, totalBytes int64, instantBps int64) int64 {
+	cutoff := now.Add(-65 * time.Second)
 	old := e.trafficHistory[deviceID]
 	kept := make([]trafficSample, 0, len(old)+1)
-	var peak int64
 	for _, s := range old {
 		if !s.at.Before(cutoff) {
 			kept = append(kept, s)
-			if s.bps > peak {
-				peak = s.bps
-			}
 		}
 	}
-	kept = append(kept, trafficSample{at: now, bps: currentBps})
-	if currentBps > peak {
-		peak = currentBps
+
+	// 若累计字节数回绕/清零（如路由器重启或零点清零），重置历史基线避免算出负数
+	if hasTotal && len(kept) > 0 && kept[len(kept)-1].hasTotal && totalBytes < kept[len(kept)-1].totalBytes {
+		kept = kept[:0]
 	}
+
+	kept = append(kept, trafficSample{
+		at:         now,
+		totalBytes: totalBytes,
+		hasTotal:   hasTotal,
+		instantBps: instantBps,
+	})
 	e.trafficHistory[deviceID] = kept
-	return peak
+
+	// 优先使用累计流量差值计算真实均速
+	if hasTotal {
+		for _, base := range kept {
+			if !base.hasTotal {
+				continue
+			}
+			elapsed := now.Sub(base.at).Seconds()
+			if elapsed >= 1 {
+				delta := totalBytes - base.totalBytes
+				if delta < 0 {
+					delta = 0
+				}
+				return int64(float64(delta) / elapsed)
+			}
+		}
+		// 仅有首条基线采样时（刚启动前 15 秒），暂用当前瞬时速率兜底
+		return instantBps
+	}
+
+	// 降级模式：使用过去 1 分钟内所有瞬时采样的平均值
+	var sum int64
+	for _, s := range kept {
+		sum += s.instantBps
+	}
+	if len(kept) == 0 {
+		return instantBps
+	}
+	return sum / int64(len(kept))
 }
 
 func (e *WatchRestEngine) getOrCreateClient(routerID uint, baseURL, rawToken string) *ikuai.Client {
@@ -463,7 +500,7 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 		// 1. 复用按路由器缓存的 Keep-Alive HTTP 客户端，避免每 15 秒重复 TLS 握手
 		client := e.getOrCreateClient(router.ID, router.BaseURL, rawToken)
 
-		// 2. 轮询仅拉取在线终端（clients-online），顺带自动维护路由器在线/离线状态（零额外请求）
+		// 2. 轮询仅拉取在线终端（clients-online）与累计流量汇总（clients-traffic-summary），顺带自动维护路由器在线/离线状态
 		clients, listErr := client.ListOnlineClients(ctx, 300)
 		onlineMap := make(map[string]ikuai.DiscoveredClient, len(clients))
 		if listErr == nil {
@@ -475,6 +512,14 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 			}
 		} else if router.Status != "offline" {
 			_ = e.db.Model(&router).Update("status", "offline").Error
+		}
+
+		// 拉取累计总流量（可选增强：失败或不支持时自动降级为 clients-online 1 分钟采样均值）
+		var trafficSummary map[string]int64
+		if listErr == nil {
+			if ts, tsErr := client.ListClientsTrafficSummary(ctx, 300); tsErr == nil && len(ts) > 0 {
+				trafficSummary = ts
+			}
 		}
 
 		// 3. 爱快真实 MAC 规则列表对账降频至每 3 分钟一次（首次启动或存在未同步规则时立即对账）
@@ -517,7 +562,7 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 		}
 
 		for deviceID, dPolicies := range byDevice {
-			e.evaluateDevice(ctx, client, deviceID, dPolicies, onlineMap, listErr, needReconcile, remoteByID, remoteByTag, rulesErr, now, overrides)
+			e.evaluateDevice(ctx, client, deviceID, dPolicies, onlineMap, trafficSummary, listErr, needReconcile, remoteByID, remoteByTag, rulesErr, now, overrides)
 		}
 	}
 }
@@ -537,6 +582,7 @@ func (e *WatchRestEngine) evaluateDevice(
 	deviceID uint,
 	dPolicies []*domain.ControlPolicy,
 	onlineMap map[string]ikuai.DiscoveredClient,
+	trafficSummary map[string]int64,
 	listErr error,
 	reconciled bool,
 	remoteByID map[string]ikuai.RuleRef,
@@ -572,21 +618,29 @@ func (e *WatchRestEngine) evaluateDevice(
 	// 1. 设备级日期+时段窗口聚合：任意 block 命中即断网；否则若存在 allow 规则，命中任意一条即放行
 	deviceWindowAllowed := EvaluateDeviceWindowAllowance(now, cfgs, overrides)
 
-	// 2. 采集设备当前瞬时流量并更新过去 1 分钟（60 秒）滑动窗口峰值
+	// 2. 采集设备当前瞬时流量与累计总字节，计算过去 1 分钟（60 秒）滑动窗口真实平均速率
 	deviceOnline := false
 	var currentTrafficBps int64
+	macUpper := strings.ToUpper(device.MAC)
 	if listErr == nil {
-		if cl, ok := onlineMap[strings.ToUpper(device.MAC)]; ok && cl.IsOnline {
+		if cl, ok := onlineMap[macUpper]; ok && cl.IsOnline {
 			deviceOnline = true
 			currentTrafficBps = cl.Upload + cl.Download
 		}
 	}
-	peak1mBps := currentTrafficBps
+	avg1mBps := currentTrafficBps
 	if listErr == nil {
-		peak1mBps = e.recordTrafficSample1m(device.ID, now, currentTrafficBps)
+		totalBytes, hasTotal := int64(0), false
+		if trafficSummary != nil {
+			if tb, ok := trafficSummary[macUpper]; ok && tb > 0 {
+				totalBytes = tb
+				hasTotal = true
+			}
+		}
+		avg1mBps = e.recordTrafficAvg1m(device.ID, now, hasTotal, totalBytes, currentTrafficBps)
 	}
 
-	// 3. 逐条推进计时状态机（只要 1 分钟内任意一次采样超过设定阈值即认为正在使用）
+	// 3. 逐条推进计时状态机（过去 1 分钟平均速率达到设定阈值即认为正在使用）
 	anyResting := false
 	for _, item := range items {
 		var state domain.WatchRestState
@@ -606,7 +660,7 @@ func (e *WatchRestEngine) evaluateDevice(
 			thresholdBytes := int64(item.cfg.ActiveThresholdKBps) * 1024
 			if thresholdBytes <= 0 {
 				isActive = deviceOnline
-			} else if peak1mBps >= thresholdBytes {
+			} else if avg1mBps >= thresholdBytes {
 				isActive = true
 			}
 		}
@@ -624,7 +678,7 @@ func (e *WatchRestEngine) evaluateDevice(
 		prevActive := state.LastActive
 		prevTickAt := state.LastTickAt
 
-		EvaluateWatchRestStepWithWindow(&state, effectiveCfg, now, deviceWindowAllowed, isActive, peak1mBps)
+		EvaluateWatchRestStepWithWindow(&state, effectiveCfg, now, deviceWindowAllowed, isActive, avg1mBps)
 		if state.State == "resting" {
 			anyResting = true
 		}
@@ -1023,7 +1077,7 @@ func ComputePolicyLiveStatus(
 
 	trafficHint := ""
 	if state != nil && cfg.CycleEnabled && cfg.WatchLimitMin > 0 {
-		trafficHint = " · 1分钟峰值 " + formatTrafficRate(state.LastTrafficBps)
+		trafficHint = " · 1分钟均速 " + formatTrafficRate(state.LastTrafficBps)
 	}
 
 	switch stateName {

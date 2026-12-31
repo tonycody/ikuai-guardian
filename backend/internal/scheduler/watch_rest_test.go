@@ -276,8 +276,9 @@ func TestWatchRest_MultiRuleDeviceCoexistence(t *testing.T) {
 }
 
 func TestWatchRest_StreamingBufferingDebounce(t *testing.T) {
-	// 场景：结合 1 分钟滑动窗口峰值，流媒体 30s 缓冲间隙仍保持 watching；
-	// 一旦 1 分钟峰值跌破 50KB/s 阈值（如 500 B/s），立即切入 paused，不再残留旧的二次 60s 防抖。
+	// 场景：基于爱快累计总流量差值计算 1 分钟真实平均速率：
+	// - 视频 2 秒突发缓冲下载 4MB，随后 45 秒瞬时流量仅 500 B/s，1 分钟均速仍达 ~68 KB/s (>= 50 KB/s)，稳定 watching；
+	// - 真正停止播放超过 1 分钟后，均速跌至 500 B/s (< 50 KB/s)，立即切入 paused。
 	cfg := domain.WatchRestConfig{
 		ActionMode:          "allow",
 		ApplyHoliday:        true,
@@ -293,55 +294,58 @@ func TestWatchRest_StreamingBufferingDebounce(t *testing.T) {
 	t0 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.Local)
 	st := &domain.WatchRestState{State: "idle", LastTickAt: &t0}
 
-	// t1 (+15s): 1.4 MB/s 下载视频分片 -> 1m 峰值达标 -> watching, 15s
+	// 基线：100 MB
+	eng.recordTrafficAvg1m(1, t0, true, 100*1024*1024, 0)
+
+	// t1 (+15s): 突发下载 4MB（累计 104MB），即使此刻瞬时已降到 500 B/s，均速 = 4MB/15s = 273 KB/s -> watching
 	t1 := t0.Add(15 * time.Second)
-	p1 := eng.recordTrafficSample1m(1, t1, 1400*1024)
-	EvaluateWatchRestStep(st, cfg, t1, true, p1 >= thresholdBytes, p1)
+	a1 := eng.recordTrafficAvg1m(1, t1, true, 104*1024*1024, 500)
+	EvaluateWatchRestStep(st, cfg, t1, true, a1 >= thresholdBytes, a1)
 	if st.State != "watching" || st.AccumulatedWatchSec != 15 {
-		t.Fatalf("t1 expected watching 15s, got %s %ds", st.State, st.AccumulatedWatchSec)
+		t.Fatalf("t1 expected watching 15s, got %s %ds (avg=%d)", st.State, st.AccumulatedWatchSec, a1)
 	}
 
-	// t2 (+45s): 缓存播放中仅 500 B/s，但 1 分钟滑动窗口内峰值仍为 1.4 MB/s -> 保持 watching，累计 45s
-	t2 := t1.Add(30 * time.Second)
-	p2 := eng.recordTrafficSample1m(1, t2, 500)
-	EvaluateWatchRestStep(st, cfg, t2, true, p2 >= thresholdBytes, p2)
-	if st.State != "watching" || st.AccumulatedWatchSec != 45 {
-		t.Fatalf("t2 expected watching 45s, got %s %ds", st.State, st.AccumulatedWatchSec)
+	// t2 (+60s): 接下来 45s 播放缓存几乎无下载（累计 104MB + 20KB），1 分钟均速 = 4.02MB/60s ≈ 68.6 KB/s >= 50KB/s -> 仍稳稳 watching
+	t2 := t0.Add(60 * time.Second)
+	a2 := eng.recordTrafficAvg1m(1, t2, true, 104*1024*1024+20*1024, 500)
+	EvaluateWatchRestStep(st, cfg, t2, true, a2 >= thresholdBytes, a2)
+	if st.State != "watching" || st.AccumulatedWatchSec != 60 {
+		t.Fatalf("t2 expected watching 60s, got %s %ds (avg=%d)", st.State, st.AccumulatedWatchSec, a2)
 	}
 
-	// t3 (t1+65s): 旧峰值滑出 1 分钟窗口，1 分钟峰值变为 500 B/s (< 51200 B/s) -> 立即转 paused，绝不显示“正在使用 500 B/s”
-	t3 := t1.Add(65 * time.Second)
-	p3 := eng.recordTrafficSample1m(1, t3, 500)
-	if p3 >= thresholdBytes {
-		t.Fatalf("expected 1m peak %d < threshold %d", p3, thresholdBytes)
+	// t3 (+125s): 停播超过 1 分钟，仅待机心跳 30KB，1 分钟均速 ≈ 460 B/s < 50 KB/s -> 立即转 paused
+	t3 := t2.Add(65 * time.Second)
+	a3 := eng.recordTrafficAvg1m(1, t3, true, 104*1024*1024+50*1024, 500)
+	if a3 >= thresholdBytes {
+		t.Fatalf("expected 1m avg %d < threshold %d", a3, thresholdBytes)
 	}
-	EvaluateWatchRestStep(st, cfg, t3, true, p3 >= thresholdBytes, p3)
-	if st.State != "paused" || st.AccumulatedWatchSec != 45 {
-		t.Fatalf("t3 expected immediate paused watch=45s, got %s watch=%ds", st.State, st.AccumulatedWatchSec)
+	EvaluateWatchRestStep(st, cfg, t3, true, a3 >= thresholdBytes, a3)
+	if st.State != "paused" || st.AccumulatedWatchSec != 60 {
+		t.Fatalf("t3 expected immediate paused watch=60s, got %s watch=%ds", st.State, st.AccumulatedWatchSec)
 	}
 }
 
-func TestWatchRest_OneMinutePeakWindow(t *testing.T) {
+func TestWatchRest_OneMinuteAvgStandbySpikeAndFallback(t *testing.T) {
 	eng := NewWatchRestEngine(nil, "", 15*time.Second)
 	t0 := time.Date(2026, 12, 29, 19, 30, 0, 0, time.Local)
 
-	// t0: 1.4 MB/s 视频缓冲
-	if peak := eng.recordTrafficSample1m(1, t0, 1400*1024); peak != 1400*1024 {
-		t.Fatalf("t0 expected 1400KB/s, got %d", peak)
+	// 1. 待机 1 秒钟后台拉了 80 KB 广告，摊到 60 秒均速仅 ~1.3 KB/s（远低于 50 KB/s，绝不误判）
+	eng.recordTrafficAvg1m(1, t0, true, 10*1024*1024, 0)
+	avgSpike := eng.recordTrafficAvg1m(1, t0.Add(60*time.Second), true, 10*1024*1024+80*1024, 0)
+	if avgSpike >= 50*1024 {
+		t.Fatalf("expected 80KB standby spike over 60s to be < 50KB/s, got %d B/s", avgSpike)
 	}
-	// t0+15s, +30s, +45s: 缓存播放中几乎无流量，但 1 分钟内峰值仍保持 1.4 MB/s
-	if peak := eng.recordTrafficSample1m(1, t0.Add(15*time.Second), 260); peak != 1400*1024 {
-		t.Fatalf("t0+15s expected 1400KB/s, got %d", peak)
+
+	// 2. 路由器重启导致累计流量计数清零（回绕变小）：不出现负数，平滑降级
+	avgReset := eng.recordTrafficAvg1m(1, t0.Add(75*time.Second), true, 100*1024, 2000)
+	if avgReset != 2000 {
+		t.Fatalf("expected fallback to instantBps=2000 on counter reset, got %d", avgReset)
 	}
-	if peak := eng.recordTrafficSample1m(1, t0.Add(45*time.Second), 0); peak != 1400*1024 {
-		t.Fatalf("t0+45s expected 1400KB/s, got %d", peak)
-	}
-	// t0+65s: t0 的 1.4MB/s 滑出 1 分钟窗口，窗口内剩余 t0+15s 的 260 B/s（低于阈值）
-	if peak := eng.recordTrafficSample1m(1, t0.Add(65*time.Second), 0); peak != 260 {
-		t.Fatalf("t0+65s expected 260, got %d", peak)
-	}
-	// t0+80s: t0+15s 也滑出窗口，峰值降为 0
-	if peak := eng.recordTrafficSample1m(1, t0.Add(80*time.Second), 0); peak != 0 {
-		t.Fatalf("t0+80s expected 0, got %d", peak)
+
+	// 3. 无累计流量时的降级模式：按 1 分钟瞬时采样平均值计算
+	eng.recordTrafficAvg1m(2, t0, false, 0, 80*1024)
+	avgFallback := eng.recordTrafficAvg1m(2, t0.Add(15*time.Second), false, 0, 0)
+	if avgFallback != 40*1024 {
+		t.Fatalf("expected fallback 1m avg = 40KB/s, got %d", avgFallback)
 	}
 }
