@@ -988,7 +988,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                                   {isBlockMode ? '禁止上网' : '允许上网'}
                                 </span>
                                 <span className="text-sm font-semibold text-slate-900 truncate">
-                                  {p.name}
+                                  {p.name.replace(/^(允许上网|禁止上网)（用\d+分休\d+分）$/, '$1规则')}
                                 </span>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
@@ -1436,11 +1436,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       type="text"
                       value={policyName}
                       onChange={(e) => setPolicyName(e.target.value)}
-                      placeholder={
-                        cycleEnabled
-                          ? `留空自动生成：${actionMode === 'allow' ? '允许上网' : '禁止上网'}（用${watchLimitMin}分休${restDurationMin}分）`
-                          : `留空自动生成：${actionMode === 'allow' ? '允许上网规则' : '禁止上网规则'}`
-                      }
+                      placeholder={`留空自动生成：${actionMode === 'allow' ? '允许上网规则' : '禁止上网规则'}`}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                     />
                   </div>

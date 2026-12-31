@@ -161,15 +161,7 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 		case "qos":
 			name = fmt.Sprintf("限速 ↑%d / ↓%d Kbps", req.UploadKbps, req.DownloadKbps)
 		case "watch_rest":
-			modePrefix := "允许上网"
-			if req.WatchRestConfig.ActionMode == "block" {
-				modePrefix = "禁止上网"
-			}
-			if req.WatchRestConfig.CycleEnabled && req.WatchRestConfig.WatchLimitMin > 0 {
-				name = fmt.Sprintf("%s（用%d分休%d分）", modePrefix, req.WatchRestConfig.WatchLimitMin, req.WatchRestConfig.RestDurationMin)
-			} else {
-				name = modePrefix + "规则"
-			}
+			name = autoPolicyName(*req.WatchRestConfig)
 		}
 	}
 
@@ -574,9 +566,6 @@ func autoPolicyName(cfg domain.WatchRestConfig) string {
 	modePrefix := "允许上网"
 	if cfg.ActionMode == "block" {
 		modePrefix = "禁止上网"
-	}
-	if cfg.CycleEnabled && cfg.WatchLimitMin > 0 {
-		return fmt.Sprintf("%s（用%d分休%d分）", modePrefix, cfg.WatchLimitMin, cfg.RestDurationMin)
 	}
 	return modePrefix + "规则"
 }
