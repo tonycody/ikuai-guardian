@@ -28,6 +28,7 @@ const ACTION_LABELS: Record<string, { label: string; cls: string }> = {
   'policy.delete': { label: '删除规则', cls: 'bg-rose-50 text-rose-700' },
   'holiday.sync': { label: '同步节假日', cls: 'bg-purple-100 text-purple-700' },
   'auth.login': { label: '后台登录', cls: 'bg-emerald-50 text-emerald-700' },
+  'auth.logout': { label: '退出登录', cls: 'bg-slate-100 text-slate-700' },
   'auth.login_failed': { label: '登录失败', cls: 'bg-rose-100 text-rose-700' },
   'audit.prune': { label: '清理日志', cls: 'bg-slate-100 text-slate-700' },
   'system.init': { label: '系统初始化', cls: 'bg-slate-100 text-slate-700' },

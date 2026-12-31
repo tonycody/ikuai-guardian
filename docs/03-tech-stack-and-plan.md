@@ -35,7 +35,7 @@
 
 | 组件 | 触发机制 | 核心职责 |
 | --- | --- | --- |
-| **`WatchRestEngine`** | 每 15 秒 Tick + 策略/设备/节假日变更触发 | 复用路由器 Keep-Alive 客户端拉取 `clients-online` → 更新每台设备 **1 分钟（60 秒）滑动窗口峰值流量** → 按设备聚合规则（跳过停用及处于 `manual_mode=allow/block` 的设备）→ 推进使用/暂停/强制休息状态机（含 60s 缓冲防抖）→ **边沿触发**下发爱快 `PATCH` → 每 3 分钟拉取 `GET /security/mac-rules` 做存在性对账自愈 → 状态切换时写入 `execution` 动态 |
+| **`WatchRestEngine`** | 每 15 秒 Tick + 策略/设备/节假日变更触发 | 复用路由器 Keep-Alive 客户端拉取 `clients-online`（顺带自动同步路由器在线/离线状态）→ 更新每台设备 **1 分钟（60 秒）滑动窗口峰值流量** → 按设备聚合规则（跳过停用及处于 `manual_mode=allow/block` 的设备）→ 推进使用/暂停/强制休息状态机（稳态每 5 分钟落盘节流）→ **边沿触发**下发爱快 `PATCH` → 每 3 分钟拉取 `GET /security/mac-rules` 做存在性对账自愈 → 状态切换时写入 `execution` 动态 |
 | **`HolidaySyncer`** | 启动后立即执行 + 每 24 小时定时 + 手动触发 | 从 `holiday-cn` 多 CDN 源同步当年及次年法定节假日与调休清单（不覆盖 `manual`），完成后调用 `OnHolidaysChanged()` 立即重算全部规则 |
 
 ### 3.2 实时状态计算（`ComputePolicyLiveStatus`）

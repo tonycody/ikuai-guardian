@@ -94,7 +94,8 @@ export function Layout({ user, version, onLogout, children }: LayoutProps) {
     setThemeMenuOpen(false)
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await apiRequest('/auth/logout', { method: 'POST' }).catch(() => null)
     clearToken()
     onLogout()
     navigate('/login')

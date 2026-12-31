@@ -186,6 +186,7 @@ func (s *HolidaySyncer) syncSingleYear(ctx context.Context, year int) HolidaySyn
 	}
 
 	_ = s.db.Create(&domain.AuditLog{
+		Category:   "operation",
 		Username:   "system",
 		Action:     "holiday.sync",
 		TargetType: "holiday",
@@ -202,7 +203,7 @@ func (s *HolidaySyncer) fetchURL(ctx context.Context, url string) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "ikuai-guardian/0.1.0")
+	req.Header.Set("User-Agent", "ikuai-guardian")
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return nil, err

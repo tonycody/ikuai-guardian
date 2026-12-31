@@ -376,7 +376,8 @@ func (h *PolicyHandler) Toggle(c *gin.Context) {
 					if h.engine != nil {
 						h.engine.ClearCache(policy.ID)
 					}
-					if !policy.Enabled && policy.IkuaiRuleID != "" {
+					// 若设备当前处于最高优先级手动「禁止上网」模式，暂停单条规则时不得向爱快下发解禁，避免误放行
+					if !policy.Enabled && policy.IkuaiRuleID != "" && device.ManualMode != "block" {
 						_ = client.ToggleMacRule(c.Request.Context(), policy.IkuaiRuleID, false)
 					}
 				} else if policy.IkuaiRuleID == "" {

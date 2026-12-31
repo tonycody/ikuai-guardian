@@ -111,5 +111,16 @@ func (h *AuthHandler) Me(c *gin.Context) {
 }
 
 func (h *AuthHandler) Logout(c *gin.Context) {
+	uid, uname := currentActor(c)
+	_ = h.db.Create(&domain.AuditLog{
+		Category:   "operation",
+		UserID:     uid,
+		Username:   uname,
+		ClientIP:   c.ClientIP(),
+		Action:     "auth.logout",
+		TargetType: "system",
+		Detail:     "主动退出管理后台",
+		Status:     "success",
+	}).Error
 	OK(c, gin.H{"message": "logged out"})
 }

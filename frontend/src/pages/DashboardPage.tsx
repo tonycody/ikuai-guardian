@@ -27,7 +27,7 @@ export function DashboardPage({ user }: { user: UserInfo }) {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">概览仪表盘</h1>
         <p className="text-sm text-slate-500 mt-1">
-          欢迎回来，{user.username}（角色：{user.role}）。基础框架已运行就绪，可逐步接入设备管控与周期策略。
+          欢迎回来，{user.username}（角色：{user.role}）。实时掌握爱快 4.0 路由器连通性、受控设备与规则执行动态。
         </p>
       </div>
 
@@ -71,7 +71,7 @@ export function DashboardPage({ user }: { user: UserInfo }) {
             <Clock className="w-4 h-4 text-amber-500" />
           </div>
           <p className="mt-2 text-2xl font-semibold text-slate-900">{activePoliciesCount}</p>
-          <p className="mt-1 text-xs text-slate-400">断网 / 限速周期规则</p>
+          <p className="mt-1 text-xs text-slate-400">当前启用中的上网管控规则</p>
         </div>
       </div>
 

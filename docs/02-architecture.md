@@ -84,8 +84,8 @@ stateDiagram-v2
     blocked_window --> idle: 进入允许窗口(放行)
 
     idle --> watching: 过去1分钟峰值流量 >= 阈值
-    watching --> watching: 持续累加使用时长(含60s缓冲防抖)
-    watching --> paused: 连续低流量满60秒(保留已用时长)
+    watching --> watching: 持续累加使用时长(1分钟滑动峰值保活)
+    watching --> paused: 1分钟峰值跌破阈值(立即保留已用时长)
     paused --> watching: 离线 < 休息时长再活跃(继续累加)
     paused --> idle: 离线 >= 休息时长(使用时长清零)
 
@@ -98,8 +98,8 @@ stateDiagram-v2
     resting --> blocked_window: 离开允许窗口(保持断网)
 ```
 
-### 3.2 服务重启与离线时长准确性保障
-- **状态持久化**：每次 Tick 将 `state`、`accumulated_watch_sec`、`accumulated_idle_sec`、`rest_until`、`last_tick_at` 持久化至 SQLite；
+### 3.2 服务重启、稳态写库节流与离线时长准确性保障
+- **状态持久化与稳态写库节流**：状态/计时/流量有任何变化立即持久化至 SQLite；若处于纯稳态（如夜间 `blocked_window` 或长时间 `idle` 无任何变化），改为每 **5 分钟**落盘一次心跳，显著降低软路由/NAS/SD 卡写入磨损；
 - **强制休息期**：基于绝对时间戳 `rest_until` 判断，服务关闭 20 分钟后重启，首轮 Tick 1 秒内即可识别已休满并自动向爱快下发恢复放行；
 - **离线清零期**：离线/待机期间按真实经过时间 `now - last_tick_at` 累加（不截断为 120s），停服期间的离线时长同样精准计入；
 - **活跃使用期**：单次重启补算上限 120s，避免长时间停服误算使用时长。

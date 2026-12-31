@@ -19,7 +19,7 @@ import (
 	"github.com/tonycody/ikuai-guardian/backend/web"
 )
 
-var version = "0.1.3"
+var version = "0.1.4"
 
 func main() {
 	cfg := config.Load(version)

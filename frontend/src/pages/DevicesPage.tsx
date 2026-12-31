@@ -667,7 +667,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">设备管理</h1>
           <p className="text-sm text-slate-500 mt-1">
-            基于「路由器 + 设备」维度：先从指定爱快路由选择终端创建控制设备，再针对该设备配置断网、限速与时间周期规则。
+            基于「路由器 + 设备」维度：从指定爱快路由选择终端创建控制设备，配置允许/禁止上网时段、可选计时循环与最高优先级手动控制。
           </p>
         </div>
         {canManage && routers.length > 0 && (

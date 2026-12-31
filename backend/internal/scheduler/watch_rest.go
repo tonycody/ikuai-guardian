@@ -463,13 +463,18 @@ func (e *WatchRestEngine) Tick(ctx context.Context) {
 		// 1. 复用按路由器缓存的 Keep-Alive HTTP 客户端，避免每 15 秒重复 TLS 握手
 		client := e.getOrCreateClient(router.ID, router.BaseURL, rawToken)
 
-		// 2. 轮询仅拉取在线终端（clients-online），不查 clients-offline，减少一半终端查询开销
+		// 2. 轮询仅拉取在线终端（clients-online），顺带自动维护路由器在线/离线状态（零额外请求）
 		clients, listErr := client.ListOnlineClients(ctx, 300)
 		onlineMap := make(map[string]ikuai.DiscoveredClient, len(clients))
 		if listErr == nil {
+			if router.Status != "online" {
+				_ = e.db.Model(&router).Update("status", "online").Error
+			}
 			for _, cl := range clients {
 				onlineMap[strings.ToUpper(cl.MAC)] = cl
 			}
+		} else if router.Status != "offline" {
+			_ = e.db.Model(&router).Update("status", "offline").Error
 		}
 
 		// 3. 爱快真实 MAC 规则列表对账降频至每 3 分钟一次（首次启动或存在未同步规则时立即对账）
@@ -613,14 +618,30 @@ func (e *WatchRestEngine) evaluateDevice(
 			effectiveCfg.CycleEnabled = false
 		}
 
+		prevWatch := state.AccumulatedWatchSec
+		prevIdle := state.AccumulatedIdleSec
+		prevTraffic := state.LastTrafficBps
+		prevActive := state.LastActive
+		prevTickAt := state.LastTickAt
+
 		EvaluateWatchRestStepWithWindow(&state, effectiveCfg, now, deviceWindowAllowed, isActive, peak1mBps)
 		if state.State == "resting" {
 			anyResting = true
 		}
 
+		// 稳态写库节流：若状态、累计时长、活跃标志与 1 分钟峰值均未变化（如夜间 blocked_window 或长时间 idle），
+		// 改为每 5 分钟落盘一次心跳，减少软路由/NAS 磁盘写放大；任何状态或数值变化立即写库。
+		stateChanged := state.ID == 0 ||
+			item.prevState != state.State ||
+			prevWatch != state.AccumulatedWatchSec ||
+			prevIdle != state.AccumulatedIdleSec ||
+			prevTraffic != state.LastTrafficBps ||
+			prevActive != state.LastActive
+		heartbeatDue := prevTickAt == nil || now.Sub(*prevTickAt) >= 5*time.Minute
+
 		if state.ID == 0 {
 			_ = e.db.Create(&state).Error
-		} else {
+		} else if stateChanged || heartbeatDue {
 			_ = e.db.Save(&state).Error
 		}
 		item.state = state
