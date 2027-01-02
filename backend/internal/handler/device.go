@@ -359,6 +359,13 @@ func (h *DeviceHandler) Toggle(c *gin.Context) {
 		desc = fmt.Sprintf("启用控制设备「%s」(%s)，其配置的规则已实时生效", device.Alias, device.MAC)
 	}
 	recordOperation(h.db, c, &rid, &did, device.Alias, act, "device", strconv.FormatUint(uint64(device.ID), 10), desc)
+	if h.engine != nil {
+		voiceMsg := fmt.Sprintf("%s网络管控已停用，当前不受限制", device.Alias)
+		if device.Enabled {
+			voiceMsg = fmt.Sprintf("%s网络管控已启用", device.Alias)
+		}
+		h.engine.NotifyDeviceEvent(&device, "rule_change", "notify.rule_change", voiceMsg)
+	}
 
 	OK(c, device)
 }
@@ -538,6 +545,18 @@ func (h *DeviceHandler) SetManualMode(c *gin.Context) {
 		desc = fmt.Sprintf("取消设备「%s」(%s)的手动覆盖，已恢复按管控规则自动执行", device.Alias, device.MAC)
 	}
 	recordOperation(h.db, c, &rid, &did, device.Alias, act, "device", strconv.FormatUint(uint64(device.ID), 10), desc)
+	if h.engine != nil {
+		var voiceMsg string
+		switch mode {
+		case "allow":
+			voiceMsg = fmt.Sprintf("%s已临时允许上网", device.Alias)
+		case "block":
+			voiceMsg = fmt.Sprintf("%s已被手动禁止上网", device.Alias)
+		default:
+			voiceMsg = fmt.Sprintf("%s已恢复按规则自动控制", device.Alias)
+		}
+		h.engine.NotifyDeviceEvent(&device, "manual", "notify.manual_"+mode, voiceMsg)
+	}
 
 	OK(c, device)
 }

@@ -254,6 +254,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [notifyOnBlock, setNotifyOnBlock] = useState(true)
   const [notifyBeforeUnblock, setNotifyBeforeUnblock] = useState(false)
   const [notifyOnUnblock, setNotifyOnUnblock] = useState(true)
+  const [notifyOnManual, setNotifyOnManual] = useState(true)
+  const [notifyOnRuleChange, setNotifyOnRuleChange] = useState(true)
   const [tplBeforeBlock, setTplBeforeBlock] = useState('')
   const [tplOnBlock, setTplOnBlock] = useState('')
   const [tplBeforeUnblock, setTplBeforeUnblock] = useState('')
@@ -604,6 +606,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     setNotifyOnBlock(true)
     setNotifyBeforeUnblock(false)
     setNotifyOnUnblock(true)
+    setNotifyOnManual(true)
+    setNotifyOnRuleChange(true)
     setTplBeforeBlock('')
     setTplOnBlock('')
     setTplBeforeUnblock('')
@@ -657,6 +661,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
         setNotifyOnBlock(!!nc.notify_on_block)
         setNotifyBeforeUnblock(!!nc.notify_before_unblock)
         setNotifyOnUnblock(!!nc.notify_on_unblock)
+        setNotifyOnManual(nc.notify_on_manual ?? true)
+        setNotifyOnRuleChange(nc.notify_on_rule_change ?? true)
         setTplBeforeBlock(nc.template_before_block || '')
         setTplOnBlock(nc.template_on_block || '')
         setTplBeforeUnblock(nc.template_before_unblock || '')
@@ -681,6 +687,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
         setNotifyOnBlock(true)
         setNotifyBeforeUnblock(false)
         setNotifyOnUnblock(true)
+        setNotifyOnManual(true)
+        setNotifyOnRuleChange(true)
         setTplBeforeBlock('')
         setTplOnBlock('')
         setTplBeforeUnblock('')
@@ -741,6 +749,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
               notify_on_block: notifyOnBlock,
               notify_before_unblock: notifyBeforeUnblock,
               notify_on_unblock: notifyOnUnblock,
+              notify_on_manual: notifyOnManual,
+              notify_on_rule_change: notifyOnRuleChange,
               template_before_block: tplBeforeBlock.trim(),
               template_on_block: tplOnBlock.trim(),
               template_before_unblock: tplBeforeUnblock.trim(),
@@ -2024,6 +2034,24 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                                   className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
                                 />
                                 已解除断网 / 恢复上网时
+                              </label>
+                              <label className="inline-flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={notifyOnManual}
+                                  onChange={(e) => setNotifyOnManual(e.target.checked)}
+                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
+                                />
+                                手动允许 / 禁止 / 恢复按规则切换时
+                              </label>
+                              <label className="inline-flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={notifyOnRuleChange}
+                                  onChange={(e) => setNotifyOnRuleChange(e.target.checked)}
+                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
+                                />
+                                手动重置计时或规则/设备启停变更时
                               </label>
                             </div>
                           </div>

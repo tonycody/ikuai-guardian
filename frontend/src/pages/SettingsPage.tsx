@@ -142,10 +142,11 @@ export function SettingsPage({ user }: { user: UserInfo }) {
         type: 'ok',
         text: `连接成功！Home Assistant ${res.version || ''}${res.location_name ? ` (${res.location_name})` : ''} · 延迟 ${res.latency_ms}ms · 发现 ${res.speaker_count} 个音箱实体`,
       })
-      await loadHAConfig()
+      setHaConfig((prev) => (prev ? { ...prev, status: 'online', last_error: '' } : prev))
     } catch (err) {
-      setHaMsg({ type: 'err', text: err instanceof Error ? err.message : '连接测试失败' })
-      await loadHAConfig()
+      const errText = err instanceof Error ? err.message : '连接测试失败'
+      setHaMsg({ type: 'err', text: errText })
+      setHaConfig((prev) => (prev ? { ...prev, status: 'offline', last_error: errText } : prev))
     } finally {
       setHaTesting(false)
     }
@@ -239,8 +240,13 @@ export function SettingsPage({ user }: { user: UserInfo }) {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 mb-1.5">
                   长期访问令牌（Long-Lived Access Token）
+                  {haConfig?.has_token && (
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[11px]">
+                      已加密保存
+                    </span>
+                  )}
                 </label>
                 <input
                   type="password"

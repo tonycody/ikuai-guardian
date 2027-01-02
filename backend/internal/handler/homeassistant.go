@@ -44,7 +44,7 @@ func (h *HomeAssistantHandler) buildSavedClient() (*homeassistant.Client, domain
 	if strings.TrimSpace(haCfg.BaseURL) == "" {
 		return nil, haCfg, fmt.Errorf("尚未配置 Home Assistant 服务地址")
 	}
-	plainToken, err := crypto.Decrypt(haCfg.Token, h.cfg.SecretKey)
+	plainToken, err := crypto.Decrypt(h.cfg.SecretKey, haCfg.Token)
 	if err != nil || strings.TrimSpace(plainToken) == "" {
 		return nil, haCfg, fmt.Errorf("尚未配置有效的 Home Assistant 长期访问令牌")
 	}
@@ -92,7 +92,7 @@ func (h *HomeAssistantHandler) UpdateConfig(c *gin.Context) {
 	haCfg.DefaultTTSEntity = strings.TrimSpace(req.DefaultTTSEntity)
 
 	if strings.TrimSpace(req.Token) != "" {
-		enc, err := crypto.Encrypt(strings.TrimSpace(req.Token), h.cfg.SecretKey)
+		enc, err := crypto.Encrypt(h.cfg.SecretKey, strings.TrimSpace(req.Token))
 		if err != nil {
 			Err(c, http.StatusInternalServerError, "加密 Home Assistant 令牌失败")
 			return
@@ -143,7 +143,7 @@ func (h *HomeAssistantHandler) TestConnection(c *gin.Context) {
 	}
 	plainToken := strings.TrimSpace(req.Token)
 	if plainToken == "" && strings.TrimSpace(haCfg.Token) != "" {
-		dec, err := crypto.Decrypt(haCfg.Token, h.cfg.SecretKey)
+		dec, err := crypto.Decrypt(h.cfg.SecretKey, haCfg.Token)
 		if err == nil {
 			plainToken = dec
 		}

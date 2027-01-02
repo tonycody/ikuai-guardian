@@ -118,6 +118,8 @@ type PolicyNotifyConfig struct {
 	NotifyOnBlock         bool   `json:"notify_on_block"`                    // 已断网/进入休息时提醒
 	NotifyBeforeUnblock   bool   `json:"notify_before_unblock"`              // 即将解除断网前提醒
 	NotifyOnUnblock       bool   `json:"notify_on_unblock"`                  // 已解除断网/恢复上网时提醒
+	NotifyOnManual        bool   `json:"notify_on_manual"`                   // 家长手动允许/禁止/恢复按规则切换时提醒
+	NotifyOnRuleChange    bool   `json:"notify_on_rule_change"`              // 手动重置计时或规则/设备启停变更时提醒
 	TemplateBeforeBlock   string `json:"template_before_block,omitempty"`    // 支持 {device} {minutes} {rule}
 	TemplateOnBlock       string `json:"template_on_block,omitempty"`        // 支持 {device} {minutes} {rule}
 	TemplateBeforeUnblock string `json:"template_before_unblock,omitempty"`  // 支持 {device} {minutes} {rule}

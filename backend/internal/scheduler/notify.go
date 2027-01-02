@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -14,9 +15,12 @@ import (
 
 const (
 	DefaultTplBeforeBlock   = "{device}还有{minutes}分钟即将断网，请提前做好准备"
-	DefaultTplOnBlock       = "{device}已断网，请休息一下吧"
+	DefaultTplBeforeRest    = "{device}还有{minutes}分钟即将进入强制休息，请提前做好准备"
+	DefaultTplOnBlock       = "{device}可用时段已结束，已自动断网"
+	DefaultTplOnRestStart   = "{device}使用时间已满，请休息{minutes}分钟"
 	DefaultTplBeforeUnblock = "{device}还有{minutes}分钟即将恢复上网"
-	DefaultTplOnUnblock     = "{device}已恢复上网"
+	DefaultTplOnUnblock     = "{device}已进入允许时段，已恢复上网"
+	DefaultTplOnRestEnd     = "{device}休息时间已满，已恢复上网"
 )
 
 // RenderNotifyMessage 根据模板和变量渲染语音播报文案。
@@ -96,15 +100,21 @@ func (e *WatchRestEngine) evaluatePolicyNotifications(
 
 		if !wasBlocked && nowBlocked && nc.NotifyOnBlock {
 			mins := cfg.RestDurationMin
+			defaultTpl := DefaultTplOnRestStart
 			if state.State == "blocked_window" {
+				defaultTpl = DefaultTplOnBlock
 				if nextAt := nextAllowedWindowStart(now, cfg, overrides); nextAt != nil {
 					mins = int(math.Ceil(nextAt.Sub(now).Minutes()))
 				}
 			}
-			msg := RenderNotifyMessage(nc.TemplateOnBlock, DefaultTplOnBlock, device.Alias, p.Name, mins)
+			msg := RenderNotifyMessage(nc.TemplateOnBlock, defaultTpl, device.Alias, p.Name, mins)
 			e.dispatchVoiceNotification(device, p, *nc, "notify.on_block", msg)
 		} else if wasBlocked && !nowBlocked && nc.NotifyOnUnblock {
-			msg := RenderNotifyMessage(nc.TemplateOnUnblock, DefaultTplOnUnblock, device.Alias, p.Name, 0)
+			defaultTpl := DefaultTplOnUnblock
+			if prevState == "resting" {
+				defaultTpl = DefaultTplOnRestEnd
+			}
+			msg := RenderNotifyMessage(nc.TemplateOnUnblock, defaultTpl, device.Alias, p.Name, 0)
 			e.dispatchVoiceNotification(device, p, *nc, "notify.on_unblock", msg)
 		}
 	}
@@ -117,7 +127,7 @@ func (e *WatchRestEngine) evaluatePolicyNotifications(
 			if remSec > 0 && remSec <= advanceSec {
 				if e.markNotifyOnce(fmt.Sprintf("p%d:before_block:cycle", p.ID), now) {
 					remMin := int(math.Ceil(float64(remSec) / 60.0))
-					msg := RenderNotifyMessage(nc.TemplateBeforeBlock, DefaultTplBeforeBlock, device.Alias, p.Name, remMin)
+					msg := RenderNotifyMessage(nc.TemplateBeforeBlock, DefaultTplBeforeRest, device.Alias, p.Name, remMin)
 					e.dispatchVoiceNotification(device, p, *nc, "notify.before_block", msg)
 				}
 			}
@@ -171,6 +181,66 @@ func (e *WatchRestEngine) evaluatePolicyNotifications(
 	}
 }
 
+// NotifyPolicyEvent 在单条规则发生重置计时/启停等变更时，按规则配置异步向绑定音箱发送语音提醒。
+func (e *WatchRestEngine) NotifyPolicyEvent(device *domain.Device, p *domain.ControlPolicy, eventKind, action, message string) {
+	if device == nil || p == nil || strings.TrimSpace(p.ExtraConfig) == "" {
+		return
+	}
+	var cfg domain.WatchRestConfig
+	if err := json.Unmarshal([]byte(p.ExtraConfig), &cfg); err != nil {
+		return
+	}
+	nc := cfg.Notification
+	if nc == nil || !nc.Enabled || strings.TrimSpace(nc.EntityID) == "" {
+		return
+	}
+	if eventKind == "manual" && !nc.NotifyOnManual {
+		return
+	}
+	if eventKind == "rule_change" && !nc.NotifyOnRuleChange {
+		return
+	}
+	e.dispatchVoiceNotification(device, p, *nc, action, message)
+}
+
+// NotifyDeviceEvent 在设备发生手动允许/禁止/恢复按规则或总开关切换时，向该设备规则绑定的音箱（按实体去重）播报提醒。
+func (e *WatchRestEngine) NotifyDeviceEvent(device *domain.Device, eventKind, action, message string) {
+	if device == nil {
+		return
+	}
+	policies := device.Policies
+	if len(policies) == 0 {
+		_ = e.db.Where("device_id = ?", device.ID).Find(&policies).Error
+	}
+	sentEntity := make(map[string]struct{})
+	for i := range policies {
+		p := &policies[i]
+		if strings.TrimSpace(p.ExtraConfig) == "" {
+			continue
+		}
+		var cfg domain.WatchRestConfig
+		if err := json.Unmarshal([]byte(p.ExtraConfig), &cfg); err != nil {
+			continue
+		}
+		nc := cfg.Notification
+		if nc == nil || !nc.Enabled || strings.TrimSpace(nc.EntityID) == "" {
+			continue
+		}
+		if eventKind == "manual" && !nc.NotifyOnManual {
+			continue
+		}
+		if eventKind == "rule_change" && !nc.NotifyOnRuleChange {
+			continue
+		}
+		eid := strings.TrimSpace(nc.EntityID)
+		if _, dup := sentEntity[eid]; dup {
+			continue
+		}
+		sentEntity[eid] = struct{}{}
+		e.dispatchVoiceNotification(device, p, *nc, action, message)
+	}
+}
+
 func (e *WatchRestEngine) dispatchVoiceNotification(
 	device *domain.Device,
 	p *domain.ControlPolicy,
@@ -205,7 +275,7 @@ func (e *WatchRestEngine) dispatchVoiceNotification(
 			return
 		}
 
-		plainToken, err := crypto.Decrypt(haCfg.Token, e.secretKey)
+		plainToken, err := crypto.Decrypt(e.secretKey, haCfg.Token)
 		if err != nil || strings.TrimSpace(plainToken) == "" {
 			_ = e.db.Create(&domain.AuditLog{
 				Category:   "execution",

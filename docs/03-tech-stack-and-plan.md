@@ -84,6 +84,8 @@
     "notify_on_block": true,
     "notify_before_unblock": false,
     "notify_on_unblock": true,
+    "notify_on_manual": true,
+    "notify_on_rule_change": true,
     "template_before_block": "",
     "template_on_block": "",
     "template_before_unblock": "",

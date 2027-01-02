@@ -129,6 +129,8 @@ export interface PolicyNotifyConfig {
   notify_on_block: boolean
   notify_before_unblock: boolean
   notify_on_unblock: boolean
+  notify_on_manual?: boolean
+  notify_on_rule_change?: boolean
   template_before_block?: string
   template_on_block?: string
   template_before_unblock?: string

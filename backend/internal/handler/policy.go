@@ -415,6 +415,13 @@ func (h *PolicyHandler) Toggle(c *gin.Context) {
 		desc = fmt.Sprintf("启用设备「%s」的规则「%s」", device.Alias, policy.Name)
 	}
 	recordOperation(h.db, c, &rid, &did, device.Alias, act, "policy", fmt.Sprintf("%d", policy.ID), desc)
+	if h.engine != nil {
+		voiceMsg := fmt.Sprintf("%s管控规则已暂停", device.Alias)
+		if policy.Enabled {
+			voiceMsg = fmt.Sprintf("%s管控规则已启用", device.Alias)
+		}
+		h.engine.NotifyPolicyEvent(&device, &policy, "rule_change", "notify.rule_change", voiceMsg)
+	}
 	OK(c, policy)
 }
 
@@ -446,6 +453,10 @@ func (h *PolicyHandler) ResetWatchRestState(c *gin.Context) {
 	rid, did := policy.RouterID, policy.DeviceID
 	recordOperation(h.db, c, &rid, &did, dev.Alias, "policy.reset", "policy", fmt.Sprintf("%d", policy.ID),
 		fmt.Sprintf("手动重置设备「%s」规则「%s」的使用/休息计时", dev.Alias, policy.Name))
+	if h.engine != nil {
+		h.engine.NotifyPolicyEvent(&dev, &policy, "rule_change", "notify.rule_reset",
+			fmt.Sprintf("%s使用计时已重置，可重新开始使用", dev.Alias))
+	}
 	OK(c, policy)
 }
 
