@@ -194,10 +194,10 @@ func (e *WatchRestEngine) NotifyPolicyEvent(device *domain.Device, p *domain.Con
 	if nc == nil || !nc.Enabled || strings.TrimSpace(nc.EntityID) == "" {
 		return
 	}
-	if eventKind == "manual" && !nc.NotifyOnManual {
+	if eventKind == "manual" && nc.NotifyOnManual != nil && !*nc.NotifyOnManual {
 		return
 	}
-	if eventKind == "rule_change" && !nc.NotifyOnRuleChange {
+	if eventKind == "rule_change" && nc.NotifyOnRuleChange != nil && !*nc.NotifyOnRuleChange {
 		return
 	}
 	e.dispatchVoiceNotification(device, p, *nc, action, message)
@@ -226,10 +226,10 @@ func (e *WatchRestEngine) NotifyDeviceEvent(device *domain.Device, eventKind, ac
 		if nc == nil || !nc.Enabled || strings.TrimSpace(nc.EntityID) == "" {
 			continue
 		}
-		if eventKind == "manual" && !nc.NotifyOnManual {
+		if eventKind == "manual" && nc.NotifyOnManual != nil && !*nc.NotifyOnManual {
 			continue
 		}
-		if eventKind == "rule_change" && !nc.NotifyOnRuleChange {
+		if eventKind == "rule_change" && nc.NotifyOnRuleChange != nil && !*nc.NotifyOnRuleChange {
 			continue
 		}
 		eid := strings.TrimSpace(nc.EntityID)
