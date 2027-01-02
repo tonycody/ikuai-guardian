@@ -233,8 +233,11 @@ erDiagram
 
 ---
 
-## 5. 安全与交付架构
+## 5. 安全、平滑升级与交付架构
 
 - **凭据加密与密钥持久化**：未配置 `IG_SECRET_KEY` 时自动在 `./data/.jwt_secret` 生成并持久化 32 字节随机密钥；路由器 Token 与 Home Assistant 长期访问令牌均采用 `AES-256-GCM`（`enc:v1:` 前缀）加密存储。
+- **零人工迁移的向后兼容升级设计**：
+  - **新增功能表**：通过 GORM `AutoMigrate` 自动执行非破坏性建表（如新增 `home_assistant_configs`），不影响旧表已有数据；
+  - **规则配置演进**：规则扩展能力（如日期多选、计时循环、Home Assistant 多音箱 `notification.speakers`）统一沉淀在 `control_policies.extra_config` JSON 中，代码层对缺失字段做显式兼容（如 `ResolveSpeakers()` 兼容历史单选 `entity_id`、`*bool` 字段 `nil` 默认兼容 `true`），确保旧版 SQLite 数据库直接升级零报错、零数据丢失。
 - **Docker 权限自适应**：容器通过 `su-exec` 入口脚本在启动时自动 `chown -R guardian:guardian /app/data` 并降权运行（若宿主机文件系统不支持 `chown` 则平滑降级以 root 运行），彻底消除 SQLite 挂载目录权限报错。
-- **GHCR 镜像发布**：仅在推送不带 `v` 前缀的语义化版本标签（如 `0.1.2`）或手动触发 `workflow_dispatch` 时构建 `linux/amd64` + `linux/arm64` 多架构镜像。
+- **GHCR 镜像发布**：仅在推送不带 `v` 前缀的语义化版本标签（如 `0.2.0`）或手动触发 `workflow_dispatch` 时构建 `linux/amd64` + `linux/arm64` 多架构镜像。
