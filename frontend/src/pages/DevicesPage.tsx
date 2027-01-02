@@ -395,6 +395,9 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     setIsProtected(false)
     setIsOnline(false)
     setAddModalOpen(true)
+    if (defaultRouter) {
+      handleDiscoverClients(defaultRouter)
+    }
   }
 
   const handleDiscoverClients = async (rid: number) => {
@@ -1437,6 +1440,9 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       setTargetRouterId(rid)
                       setDiscoveredClients([])
                       setDiscoverErr('')
+                      if (addMode === 'discover' && rid) {
+                        handleDiscoverClients(rid)
+                      }
                     }}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                   >
@@ -1453,7 +1459,12 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                   <div className="flex rounded-lg border border-slate-300 overflow-hidden text-sm">
                     <button
                       type="button"
-                      onClick={() => setAddMode('discover')}
+                      onClick={() => {
+                        setAddMode('discover')
+                        if (discoveredClients.length === 0 && targetRouterId && !discovering) {
+                          handleDiscoverClients(targetRouterId)
+                        }
+                      }}
                       className={`flex-1 py-2 font-medium cursor-pointer ${
                         addMode === 'discover'
                           ? 'bg-slate-900 text-white'
@@ -1488,7 +1499,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-medium rounded-lg cursor-pointer"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${discovering ? 'animate-spin' : ''}`} />
-                      {discovering ? '正在拉取爱快终端...' : '拉取该路由设备列表'}
+                      {discovering ? '正在拉取设备列表...' : '刷新设备列表'}
                     </button>
                     {discoveredClients.length > 0 && (
                       <div className="relative flex-1 max-w-xs">
