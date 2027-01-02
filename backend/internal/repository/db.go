@@ -64,6 +64,7 @@ func Open(cfg *config.Config) (*gorm.DB, error) {
 		&domain.ControlPolicy{},
 		&domain.WatchRestState{},
 		&domain.AuditLog{},
+		&domain.HomeAssistantConfig{},
 	); err != nil {
 		return nil, fmt.Errorf("auto migrate: %w", err)
 	}

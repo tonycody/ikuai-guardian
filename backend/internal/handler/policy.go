@@ -122,6 +122,10 @@ func (h *PolicyHandler) CreateForDevice(c *gin.Context) {
 				cfg.EndTime = "21:00"
 			}
 		}
+		if err := normalizeAndValidateNotify(cfg.Notification); err != nil {
+			Err(c, http.StatusBadRequest, err.Error())
+			return
+		}
 		b, _ := json.Marshal(cfg)
 		extraConfig = string(b)
 	}
@@ -296,6 +300,10 @@ func (h *PolicyHandler) Update(c *gin.Context) {
 			if strings.TrimSpace(cfg.EndTime) == "" {
 				cfg.EndTime = "21:00"
 			}
+		}
+		if err := normalizeAndValidateNotify(cfg.Notification); err != nil {
+			Err(c, http.StatusBadRequest, err.Error())
+			return
 		}
 		var oldCfg domain.WatchRestConfig
 		_ = json.Unmarshal([]byte(policy.ExtraConfig), &oldCfg)
@@ -560,6 +568,26 @@ func (h *PolicyHandler) syncPolicyToRouter(ctx context.Context, device *domain.D
 	policy.IkuaiRuleID = rowID
 	policy.SyncStatus = "synced"
 	policy.SyncError = ""
+}
+
+func normalizeAndValidateNotify(n *domain.PolicyNotifyConfig) error {
+	if n == nil || !n.Enabled {
+		return nil
+	}
+	n.EntityID = strings.TrimSpace(n.EntityID)
+	n.EntityName = strings.TrimSpace(n.EntityName)
+	n.SpeakMode = strings.TrimSpace(n.SpeakMode)
+	n.TTSEntity = strings.TrimSpace(n.TTSEntity)
+	if n.EntityID == "" {
+		return fmt.Errorf("开启语音通知时请选择一个 Home Assistant 音箱")
+	}
+	if n.AdvanceMinutes <= 0 {
+		n.AdvanceMinutes = 3
+	}
+	if n.AdvanceMinutes > 30 {
+		n.AdvanceMinutes = 30
+	}
+	return nil
 }
 
 func autoPolicyName(cfg domain.WatchRestConfig) string {

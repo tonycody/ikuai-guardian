@@ -96,12 +96,47 @@ type WatchRestConfig struct {
 	WatchLimitMin       int  `json:"watch_limit_min"`       // 单次可用分钟数（如 40）
 	RestDurationMin     int  `json:"rest_duration_min"`     // 强制休息 / 离线清零分钟数（如 15）
 	ActiveThresholdKBps int  `json:"active_threshold_kbps"` // 活跃判定流量阈值（KB/s，0 表示只要在线即计时）
+	// 4. Home Assistant 语音通知（可选）
+	Notification *PolicyNotifyConfig `json:"notification,omitempty"`
 	// 旧版兼容字段
 	DateScope     string `json:"date_scope,omitempty"`
 	BlockWorkdays bool   `json:"block_workdays,omitempty"`
 	HolidayAllDay bool   `json:"holiday_all_day,omitempty"`
 	HolidayStart  string `json:"holiday_start,omitempty"`
 	HolidayEnd    string `json:"holiday_end,omitempty"`
+}
+
+// PolicyNotifyConfig 规则级 Home Assistant 音箱语音通知配置（可选）。
+type PolicyNotifyConfig struct {
+	Enabled               bool   `json:"enabled"`
+	EntityID              string `json:"entity_id"`                          // HA 实体 ID，如 media_player.xxx / notify.xxx / text.xxx
+	EntityName            string `json:"entity_name,omitempty"`              // 冗余记录音箱友好名称，便于展示与日志记录
+	SpeakMode             string `json:"speak_mode,omitempty"`               // auto | tts_speak | tts_service | notify | text_play | xiaomi_miot
+	TTSEntity             string `json:"tts_entity,omitempty"`               // 可选覆盖平台默认 TTS 引擎
+	AdvanceMinutes        int    `json:"advance_minutes"`                    // 提前提醒分钟数（默认 3）
+	NotifyBeforeBlock     bool   `json:"notify_before_block"`                // 即将断网前提醒
+	NotifyOnBlock         bool   `json:"notify_on_block"`                    // 已断网/进入休息时提醒
+	NotifyBeforeUnblock   bool   `json:"notify_before_unblock"`              // 即将解除断网前提醒
+	NotifyOnUnblock       bool   `json:"notify_on_unblock"`                  // 已解除断网/恢复上网时提醒
+	TemplateBeforeBlock   string `json:"template_before_block,omitempty"`    // 支持 {device} {minutes} {rule}
+	TemplateOnBlock       string `json:"template_on_block,omitempty"`        // 支持 {device} {minutes} {rule}
+	TemplateBeforeUnblock string `json:"template_before_unblock,omitempty"`  // 支持 {device} {minutes} {rule}
+	TemplateOnUnblock     string `json:"template_on_unblock,omitempty"`      // 支持 {device} {minutes} {rule}
+}
+
+// HomeAssistantConfig 平台级 Home Assistant 接入配置（单例记录）。
+type HomeAssistantConfig struct {
+	ID               uint       `gorm:"primaryKey" json:"id"`
+	Enabled          bool       `gorm:"not null;default:false" json:"enabled"`
+	BaseURL          string     `gorm:"size:255" json:"base_url"`
+	Token            string     `gorm:"size:1024" json:"-"`
+	HasToken         bool       `gorm:"-" json:"has_token"`
+	DefaultTTSEntity string     `gorm:"size:128" json:"default_tts_entity"`
+	Status           string     `gorm:"size:32;not null;default:unknown" json:"status"` // unknown | online | offline
+	LastCheckedAt    *time.Time `json:"last_checked_at,omitempty"`
+	LastError        string     `gorm:"type:text" json:"last_error,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 // WatchRestState 观影/使用-休息策略的运行时持久化状态（重启不丢失）。

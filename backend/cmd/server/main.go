@@ -47,6 +47,7 @@ func main() {
 	holidayH := handler.NewHolidayHandler(db, holidaySyncer, watchRestEngine)
 	activityH := handler.NewActivityHandler(db)
 	versionH := handler.NewVersionHandler(cfg)
+	haH := handler.NewHomeAssistantHandler(db, cfg)
 
 	api := r.Group("/api/v1")
 	{
@@ -67,6 +68,7 @@ func main() {
 			protected.GET("/devices/:id/policies", policyH.ListByDevice)
 			protected.GET("/holidays", holidayH.List)
 			protected.GET("/activities", activityH.List)
+			protected.GET("/integrations/homeassistant", haH.GetConfig)
 
 			operator := protected.Group("")
 			operator.Use(middleware.RequireRoles(domain.RoleSuperAdmin, domain.RoleParent))
@@ -88,6 +90,9 @@ func main() {
 				operator.POST("/holidays", holidayH.Upsert)
 				operator.POST("/holidays/sync", holidayH.Sync)
 				operator.DELETE("/holidays/:id", holidayH.Delete)
+
+				operator.GET("/integrations/homeassistant/speakers", haH.ListSpeakers)
+				operator.POST("/integrations/homeassistant/test-speak", haH.TestSpeak)
 			}
 
 			// 多路由器管理（仅超管可增删改与测试）
@@ -101,6 +106,9 @@ func main() {
 				admin.POST("/routers/:id/default", routerH.SetDefault)
 				admin.POST("/routers/:id/test", routerH.TestConnection)
 				admin.DELETE("/activities", activityH.Prune)
+
+				admin.PUT("/integrations/homeassistant", haH.UpdateConfig)
+				admin.POST("/integrations/homeassistant/test", haH.TestConnection)
 			}
 		}
 	}

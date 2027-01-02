@@ -118,6 +118,57 @@ export interface DiscoveredClient {
   already_managed: boolean
 }
 
+export interface PolicyNotifyConfig {
+  enabled: boolean
+  entity_id: string
+  entity_name?: string
+  speak_mode?: string
+  tts_entity?: string
+  advance_minutes: number
+  notify_before_block: boolean
+  notify_on_block: boolean
+  notify_before_unblock: boolean
+  notify_on_unblock: boolean
+  template_before_block?: string
+  template_on_block?: string
+  template_before_unblock?: string
+  template_on_unblock?: string
+}
+
+export interface HomeAssistantConfig {
+  id: number
+  enabled: boolean
+  base_url: string
+  has_token: boolean
+  default_tts_entity: string
+  status: 'unknown' | 'online' | 'offline' | string
+  last_checked_at?: string
+  last_error?: string
+}
+
+export interface HASpeakerEntity {
+  entity_id: string
+  name: string
+  domain: string
+  state: string
+  is_offline: boolean
+  speak_mode: string
+  platform_hint: string
+}
+
+export interface HATTSEngine {
+  id: string
+  name: string
+  kind: 'entity' | 'service'
+}
+
+export interface HADiscoveryResult {
+  enabled: boolean
+  default_tts_entity: string
+  speakers: HASpeakerEntity[]
+  tts_engines: HATTSEngine[]
+}
+
 export interface WatchRestConfig {
   action_mode: 'allow' | 'block'
   apply_workday: boolean
@@ -132,6 +183,7 @@ export interface WatchRestConfig {
   watch_limit_min: number
   rest_duration_min: number
   active_threshold_kbps: number
+  notification?: PolicyNotifyConfig
   // 旧版兼容字段
   date_scope?: string
   block_workdays?: boolean

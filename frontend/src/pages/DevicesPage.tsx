@@ -23,12 +23,16 @@ import {
   Activity,
   Wifi,
   WifiOff,
+  Volume2,
 } from 'lucide-react'
 import {
   ActivityLog,
   apiRequest,
   ControlPolicy,
   DiscoveredClient,
+  HADiscoveryResult,
+  HASpeakerEntity,
+  HATTSEngine,
   ManagedDevice,
   RouterConfig,
   UserInfo,
@@ -238,6 +242,31 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [restDurationMin, setRestDurationMin] = useState(15)
   const [activeThresholdKBps, setActiveThresholdKBps] = useState(50)
   const [savingPolicy, setSavingPolicy] = useState(false)
+
+  // Rule-level Home Assistant voice notification (可选)
+  const [notifyEnabled, setNotifyEnabled] = useState(false)
+  const [notifyEntityId, setNotifyEntityId] = useState('')
+  const [notifyEntityName, setNotifyEntityName] = useState('')
+  const [notifySpeakMode, setNotifySpeakMode] = useState('auto')
+  const [notifyTTSEntity, setNotifyTTSEntity] = useState('')
+  const [notifyAdvanceMin, setNotifyAdvanceMin] = useState(3)
+  const [notifyBeforeBlock, setNotifyBeforeBlock] = useState(true)
+  const [notifyOnBlock, setNotifyOnBlock] = useState(true)
+  const [notifyBeforeUnblock, setNotifyBeforeUnblock] = useState(false)
+  const [notifyOnUnblock, setNotifyOnUnblock] = useState(true)
+  const [tplBeforeBlock, setTplBeforeBlock] = useState('')
+  const [tplOnBlock, setTplOnBlock] = useState('')
+  const [tplBeforeUnblock, setTplBeforeUnblock] = useState('')
+  const [tplOnUnblock, setTplOnUnblock] = useState('')
+  const [showNotifyTemplates, setShowNotifyTemplates] = useState(false)
+
+  const [haSpeakers, setHaSpeakers] = useState<HASpeakerEntity[]>([])
+  const [haTTSEngines, setHaTTSEngines] = useState<HATTSEngine[]>([])
+  const [haPlatformEnabled, setHaPlatformEnabled] = useState(true)
+  const [loadingSpeakers, setLoadingSpeakers] = useState(false)
+  const [speakerErr, setSpeakerErr] = useState('')
+  const [testingSpeak, setTestingSpeak] = useState(false)
+  const [testSpeakFeedback, setTestSpeakFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   // Activity Modal (查看单个设备或单条规则的动态，不离开当前页)
   const [activityTarget, setActivityTarget] = useState<{
@@ -504,6 +533,51 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     }
   }
 
+  const loadHASpeakers = async () => {
+    setLoadingSpeakers(true)
+    setSpeakerErr('')
+    try {
+      const data = await apiRequest<HADiscoveryResult>('/integrations/homeassistant/speakers')
+      setHaPlatformEnabled(data.enabled)
+      setHaSpeakers(data.speakers || [])
+      setHaTTSEngines(data.tts_engines || [])
+      if (!data.speakers || data.speakers.length === 0) {
+        setSpeakerErr('Home Assistant 中暂未发现可用的音箱实体（media_player / notify / text）')
+      }
+    } catch (err) {
+      setHaSpeakers([])
+      setSpeakerErr(err instanceof Error ? err.message : '拉取 Home Assistant 音箱列表失败')
+    } finally {
+      setLoadingSpeakers(false)
+    }
+  }
+
+  const handleTestSpeak = async () => {
+    if (!notifyEntityId) return
+    setTestingSpeak(true)
+    setTestSpeakFeedback(null)
+    try {
+      await apiRequest('/integrations/homeassistant/test-speak', {
+        method: 'POST',
+        body: JSON.stringify({
+          entity_id: notifyEntityId,
+          entity_name: notifyEntityName,
+          speak_mode: notifySpeakMode,
+          tts_entity: notifyTTSEntity,
+          message: `${activeDevice?.alias || '测试设备'}语音通知测试，收到请放心。`,
+        }),
+      })
+      setTestSpeakFeedback({ type: 'ok', text: '测试语音已发送到音箱' })
+    } catch (err) {
+      setTestSpeakFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : '发送测试语音失败',
+      })
+    } finally {
+      setTestingSpeak(false)
+    }
+  }
+
   const resetPolicyForm = () => {
     setEditingPolicy(null)
     setPolicyName('')
@@ -520,6 +594,23 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     setWatchLimitMin(40)
     setRestDurationMin(15)
     setActiveThresholdKBps(50)
+    setNotifyEnabled(false)
+    setNotifyEntityId('')
+    setNotifyEntityName('')
+    setNotifySpeakMode('auto')
+    setNotifyTTSEntity('')
+    setNotifyAdvanceMin(3)
+    setNotifyBeforeBlock(true)
+    setNotifyOnBlock(true)
+    setNotifyBeforeUnblock(false)
+    setNotifyOnUnblock(true)
+    setTplBeforeBlock('')
+    setTplOnBlock('')
+    setTplBeforeUnblock('')
+    setTplOnUnblock('')
+    setShowNotifyTemplates(false)
+    setSpeakerErr('')
+    setTestSpeakFeedback(null)
   }
 
   const startEditPolicy = (p: ControlPolicy) => {
@@ -554,6 +645,49 @@ export function DevicesPage({ user }: { user: UserInfo }) {
             ? cfg.active_threshold_kbps
             : 50,
       )
+      const nc = cfg.notification
+      if (nc && nc.enabled) {
+        setNotifyEnabled(true)
+        setNotifyEntityId(nc.entity_id || '')
+        setNotifyEntityName(nc.entity_name || '')
+        setNotifySpeakMode(nc.speak_mode || 'auto')
+        setNotifyTTSEntity(nc.tts_entity || '')
+        setNotifyAdvanceMin(nc.advance_minutes > 0 ? nc.advance_minutes : 3)
+        setNotifyBeforeBlock(!!nc.notify_before_block)
+        setNotifyOnBlock(!!nc.notify_on_block)
+        setNotifyBeforeUnblock(!!nc.notify_before_unblock)
+        setNotifyOnUnblock(!!nc.notify_on_unblock)
+        setTplBeforeBlock(nc.template_before_block || '')
+        setTplOnBlock(nc.template_on_block || '')
+        setTplBeforeUnblock(nc.template_before_unblock || '')
+        setTplOnUnblock(nc.template_on_unblock || '')
+        setShowNotifyTemplates(
+          !!(
+            nc.template_before_block ||
+            nc.template_on_block ||
+            nc.template_before_unblock ||
+            nc.template_on_unblock
+          ),
+        )
+        loadHASpeakers()
+      } else {
+        setNotifyEnabled(false)
+        setNotifyEntityId('')
+        setNotifyEntityName('')
+        setNotifySpeakMode('auto')
+        setNotifyTTSEntity('')
+        setNotifyAdvanceMin(3)
+        setNotifyBeforeBlock(true)
+        setNotifyOnBlock(true)
+        setNotifyBeforeUnblock(false)
+        setNotifyOnUnblock(true)
+        setTplBeforeBlock('')
+        setTplOnBlock('')
+        setTplBeforeUnblock('')
+        setTplOnUnblock('')
+        setShowNotifyTemplates(false)
+      }
+      setTestSpeakFeedback(null)
     }
   }
 
@@ -595,6 +729,24 @@ export function DevicesPage({ user }: { user: UserInfo }) {
         watch_limit_min: cycleEnabled ? Number(watchLimitMin) : 0,
         rest_duration_min: cycleEnabled ? Number(restDurationMin) : 15,
         active_threshold_kbps: cycleEnabled ? Number(activeThresholdKBps) : 0,
+        notification: notifyEnabled
+          ? {
+              enabled: true,
+              entity_id: notifyEntityId,
+              entity_name: notifyEntityName,
+              speak_mode: notifySpeakMode || 'auto',
+              tts_entity: notifyTTSEntity,
+              advance_minutes: Number(notifyAdvanceMin) || 3,
+              notify_before_block: notifyBeforeBlock,
+              notify_on_block: notifyOnBlock,
+              notify_before_unblock: notifyBeforeUnblock,
+              notify_on_unblock: notifyOnUnblock,
+              template_before_block: tplBeforeBlock.trim(),
+              template_on_block: tplOnBlock.trim(),
+              template_before_unblock: tplBeforeUnblock.trim(),
+              template_on_unblock: tplOnUnblock.trim(),
+            }
+          : { enabled: false, entity_id: '' },
       },
     }
     try {
@@ -1067,9 +1219,22 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                               </div>
                             </div>
 
-                            <p className="text-xs text-slate-600 leading-relaxed">
-                              {cardDisplay.subtitle}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 leading-relaxed">
+                              <span>{cardDisplay.subtitle}</span>
+                              {(() => {
+                                const nc = parseWatchRestConfig(p.extra_config)?.notification
+                                if (!nc?.enabled || !nc.entity_id) return null
+                                return (
+                                  <span
+                                    title={`已开启 Home Assistant 语音通知：${nc.entity_name || nc.entity_id}`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200/80 text-[11px]"
+                                  >
+                                    <Volume2 className="w-3 h-3 shrink-0" />
+                                    {nc.entity_name || nc.entity_id}
+                                  </span>
+                                )
+                              })()}
+                            </div>
 
                             {/* 实时状态与下一步操作倒计时面板 */}
                             {p.live_status && (
@@ -1684,7 +1849,267 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       </>
                     )}
                   </div>
-                  {/* 4. 爱快 4.0 配置与触发原理实时预览 */}
+
+                  {/* 4. Home Assistant 语音通知（可选） */}
+                  <div className="space-y-3 pt-2 border-t border-slate-200/70">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={notifyEnabled}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                            setNotifyEnabled(next)
+                            if (next && haSpeakers.length === 0) {
+                              loadHASpeakers()
+                            }
+                          }}
+                          className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                        />
+                        <Volume2 className="w-4 h-4 text-sky-600" />
+                        4. 开启 Home Assistant 语音通知（可选）
+                      </label>
+                      {notifyEnabled && (
+                        <button
+                          type="button"
+                          disabled={loadingSpeakers}
+                          onClick={loadHASpeakers}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${loadingSpeakers ? 'animate-spin' : ''}`} />
+                          {loadingSpeakers ? '拉取中...' : '刷新音箱列表'}
+                        </button>
+                      )}
+                    </div>
+
+                    {notifyEnabled && (
+                      <div className="rounded-lg border border-slate-200 bg-white/80 p-3.5 space-y-3">
+                        {!haPlatformEnabled && (
+                          <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                            平台级 Home Assistant 集成当前未启用，保存后暂不会播报。请前往{' '}
+                            <Link to="/settings" className="underline font-semibold">
+                              系统设置
+                            </Link>{' '}
+                            开启集成。
+                          </div>
+                        )}
+
+                        {speakerErr && (
+                          <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                            {speakerErr}。请先在{' '}
+                            <Link to="/settings" className="underline font-semibold">
+                              系统设置
+                            </Link>{' '}
+                            中配置并测试 Home Assistant 连接。
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                          <div className="sm:col-span-2">
+                            <label className="block text-xs font-medium text-slate-700 mb-1">
+                              选择通知音箱（从 Home Assistant 拉取）
+                            </label>
+                            <select
+                              value={notifyEntityId}
+                              onChange={(e) => {
+                                const id = e.target.value
+                                setNotifyEntityId(id)
+                                const found = haSpeakers.find((s) => s.entity_id === id)
+                                if (found) {
+                                  setNotifyEntityName(found.name)
+                                  setNotifySpeakMode(found.speak_mode || 'auto')
+                                } else {
+                                  setNotifyEntityName(id)
+                                }
+                              }}
+                              className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm"
+                            >
+                              <option value="">请选择一个音箱...</option>
+                              {notifyEntityId &&
+                                !haSpeakers.some((s) => s.entity_id === notifyEntityId) && (
+                                  <option value={notifyEntityId}>
+                                    {notifyEntityName || notifyEntityId} ({notifyEntityId})
+                                  </option>
+                                )}
+                              {haSpeakers.map((sp) => (
+                                <option key={sp.entity_id} value={sp.entity_id}>
+                                  {sp.is_offline ? '⚪ [离线] ' : '🟢 '}
+                                  {sp.name} · {sp.platform_hint} ({sp.entity_id})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <button
+                              type="button"
+                              disabled={!notifyEntityId || testingSpeak}
+                              onClick={handleTestSpeak}
+                              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Volume2 className="w-3.5 h-3.5" />
+                              {testingSpeak ? '播报中...' : '试播测试'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {testSpeakFeedback && (
+                          <p
+                            className={`text-xs ${
+                              testSpeakFeedback.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+                            }`}
+                          >
+                            {testSpeakFeedback.text}
+                          </p>
+                        )}
+
+                        {notifySpeakMode === 'tts_speak' && haTTSEngines.length > 0 && (
+                          <div className="max-w-md">
+                            <label className="block text-xs font-medium text-slate-700 mb-1">
+                              TTS 语音引擎（留空使用系统默认）
+                            </label>
+                            <select
+                              value={notifyTTSEntity}
+                              onChange={(e) => setNotifyTTSEntity(e.target.value)}
+                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono"
+                            >
+                              <option value="">跟随平台默认 TTS 引擎</option>
+                              {haTTSEngines.map((eng) => (
+                                <option key={eng.id} value={eng.id}>
+                                  {eng.name} ({eng.id})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          <div className="space-y-2">
+                            <label className="block text-xs font-medium text-slate-700">
+                              触发提醒时机
+                            </label>
+                            <div className="flex flex-col gap-1.5 text-xs text-slate-700">
+                              <label className="inline-flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={notifyBeforeBlock}
+                                  onChange={(e) => setNotifyBeforeBlock(e.target.checked)}
+                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
+                                />
+                                即将断网前（提前 {notifyAdvanceMin} 分钟）
+                              </label>
+                              <label className="inline-flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={notifyOnBlock}
+                                  onChange={(e) => setNotifyOnBlock(e.target.checked)}
+                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
+                                />
+                                已断网 / 进入强制休息时
+                              </label>
+                              <label className="inline-flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={notifyBeforeUnblock}
+                                  onChange={(e) => setNotifyBeforeUnblock(e.target.checked)}
+                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
+                                />
+                                即将解除断网前（提前 {notifyAdvanceMin} 分钟）
+                              </label>
+                              <label className="inline-flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={notifyOnUnblock}
+                                  onChange={(e) => setNotifyOnUnblock(e.target.checked)}
+                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
+                                />
+                                已解除断网 / 恢复上网时
+                              </label>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-medium text-slate-700 mb-1">
+                              提前提醒时间（分钟）
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={30}
+                              value={notifyAdvanceMin}
+                              onChange={(e) => setNotifyAdvanceMin(Number(e.target.value))}
+                              className="w-28 px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-sm font-mono"
+                            />
+                            <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                              若播报时音箱处于离线状态，系统将记录通知失败及离线原因到行为动态日志，不影响路由器正常断网/放行。
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="pt-1 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => setShowNotifyTemplates((v) => !v)}
+                            className="text-xs font-medium text-sky-700 hover:underline cursor-pointer"
+                          >
+                            {showNotifyTemplates ? '收起自定义播报文案 ▲' : '自定义播报文案（可选，留空使用默认文案） ▼'}
+                          </button>
+
+                          {showNotifyTemplates && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2.5 text-xs">
+                              <div>
+                                <label className="block text-slate-600 mb-1">即将断网前文案</label>
+                                <input
+                                  type="text"
+                                  value={tplBeforeBlock}
+                                  onChange={(e) => setTplBeforeBlock(e.target.value)}
+                                  placeholder="{device}还有{minutes}分钟即将断网，请提前做好准备"
+                                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-600 mb-1">已断网/进入休息文案</label>
+                                <input
+                                  type="text"
+                                  value={tplOnBlock}
+                                  onChange={(e) => setTplOnBlock(e.target.value)}
+                                  placeholder="{device}已断网，请休息一下吧"
+                                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-600 mb-1">即将恢复上网前文案</label>
+                                <input
+                                  type="text"
+                                  value={tplBeforeUnblock}
+                                  onChange={(e) => setTplBeforeUnblock(e.target.value)}
+                                  placeholder="{device}还有{minutes}分钟即将恢复上网"
+                                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-600 mb-1">已恢复上网文案</label>
+                                <input
+                                  type="text"
+                                  value={tplOnUnblock}
+                                  onChange={(e) => setTplOnUnblock(e.target.value)}
+                                  placeholder="{device}已恢复上网"
+                                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                                />
+                              </div>
+                              <p className="sm:col-span-2 text-[11px] text-slate-400">
+                                可用变量：<span className="font-mono">{'{device}'}</span>（设备名）、
+                                <span className="font-mono">{'{minutes}'}</span>（剩余/休息分钟数）、
+                                <span className="font-mono">{'{rule}'}</span>（规则名）
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 5. 爱快 4.0 配置与触发原理实时预览 */}
                   <div className="rounded-lg border border-sky-200 bg-sky-50 p-3.5 space-y-1.5 text-xs text-slate-700 leading-relaxed">
                     <p className="text-sm font-semibold text-sky-700">
                       爱快 4.0 配置与触发原理预览
@@ -1852,6 +2277,11 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                           {log.category === 'execution' ? '规则执行' : '后台操作'}
                         </span>
                         <span className="text-xs font-mono text-slate-500">{log.action}</span>
+                        {log.status === 'failed' && (
+                          <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-rose-100 text-rose-700">
+                            失败
+                          </span>
+                        )}
                         {log.username && (
                           <span className="text-xs text-slate-400">by {log.username}</span>
                         )}

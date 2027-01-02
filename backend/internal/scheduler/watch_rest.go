@@ -338,6 +338,8 @@ type WatchRestEngine struct {
 	clients         map[uint]*cachedRouterClient // routerID -> 复用的 Keep-Alive HTTP 客户端
 	lastReconcileAt map[uint]time.Time           // routerID -> 上次全量拉取 mac-rules 对账的时间
 	trafficHistory  map[uint][]trafficSample     // deviceID -> 最近 1 分钟流量采样滑动窗口
+	notifyMu        sync.Mutex
+	sentNotify      map[string]time.Time         // 语音提前提醒去重键 -> 触发时间
 }
 
 func NewWatchRestEngine(db *gorm.DB, secretKey string, interval time.Duration) *WatchRestEngine {
@@ -352,6 +354,7 @@ func NewWatchRestEngine(db *gorm.DB, secretKey string, interval time.Duration) *
 		clients:         make(map[uint]*cachedRouterClient),
 		lastReconcileAt: make(map[uint]time.Time),
 		trafficHistory:  make(map[uint][]trafficSample),
+		sentNotify:      make(map[string]time.Time),
 	}
 }
 
@@ -709,6 +712,7 @@ func (e *WatchRestEngine) evaluateDevice(
 		if item.prevState != item.state.State || (item.isNewState && item.state.State == "blocked_window") {
 			e.recordExecutionEvent(&device, item.policy, item.cfg, item.prevState, item.prevWatchSec, &item.state, now, overrides)
 		}
+		e.evaluatePolicyNotifications(&device, item.policy, item.cfg, item.prevState, item.isNewState, &item.state, now, overrides)
 	}
 }
 
