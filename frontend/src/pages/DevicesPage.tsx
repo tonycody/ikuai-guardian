@@ -34,6 +34,7 @@ import {
   HASpeakerEntity,
   HATTSEngine,
   ManagedDevice,
+  NotifySpeakerTarget,
   RouterConfig,
   UserInfo,
   WatchRestConfig,
@@ -243,11 +244,9 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [activeThresholdKBps, setActiveThresholdKBps] = useState(50)
   const [savingPolicy, setSavingPolicy] = useState(false)
 
-  // Rule-level Home Assistant voice notification (可选)
+  // Rule-level Home Assistant voice notification (可选，支持多音箱同时播报)
   const [notifyEnabled, setNotifyEnabled] = useState(false)
-  const [notifyEntityId, setNotifyEntityId] = useState('')
-  const [notifyEntityName, setNotifyEntityName] = useState('')
-  const [notifySpeakMode, setNotifySpeakMode] = useState('auto')
+  const [notifySpeakers, setNotifySpeakers] = useState<NotifySpeakerTarget[]>([])
   const [notifyTTSEntity, setNotifyTTSEntity] = useState('')
   const [notifyAdvanceMin, setNotifyAdvanceMin] = useState(3)
   const [notifyBeforeBlock, setNotifyBeforeBlock] = useState(true)
@@ -554,27 +553,59 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     }
   }
 
+  const toggleNotifySpeaker = (sp: NotifySpeakerTarget) => {
+    setNotifySpeakers((prev) => {
+      const exists = prev.some((item) => item.entity_id === sp.entity_id)
+      if (exists) {
+        return prev.filter((item) => item.entity_id !== sp.entity_id)
+      }
+      return [...prev, { entity_id: sp.entity_id, entity_name: sp.entity_name, speak_mode: sp.speak_mode || 'auto' }]
+    })
+  }
+
   const handleTestSpeak = async () => {
-    if (!notifyEntityId) return
+    if (notifySpeakers.length === 0) return
     setTestingSpeak(true)
     setTestSpeakFeedback(null)
     try {
-      await apiRequest('/integrations/homeassistant/test-speak', {
-        method: 'POST',
-        body: JSON.stringify({
-          entity_id: notifyEntityId,
-          entity_name: notifyEntityName,
-          speak_mode: notifySpeakMode,
-          tts_entity: notifyTTSEntity,
-          message: `${activeDevice?.alias || '测试设备'}语音通知测试，收到请放心。`,
-        }),
-      })
-      setTestSpeakFeedback({ type: 'ok', text: '测试语音已发送到音箱' })
-    } catch (err) {
-      setTestSpeakFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : '发送测试语音失败',
-      })
+      const results = await Promise.allSettled(
+        notifySpeakers.map((sp) =>
+          apiRequest('/integrations/homeassistant/test-speak', {
+            method: 'POST',
+            body: JSON.stringify({
+              entity_id: sp.entity_id,
+              entity_name: sp.entity_name,
+              speak_mode: sp.speak_mode || 'auto',
+              tts_entity: notifyTTSEntity,
+              message: `${activeDevice?.alias || '测试设备'}语音通知测试，收到请放心。`,
+            }),
+          }),
+        ),
+      )
+      const okCount = results.filter((r) => r.status === 'fulfilled').length
+      const failReasons = results
+        .map((r, idx) =>
+          r.status === 'rejected'
+            ? `${notifySpeakers[idx].entity_name || notifySpeakers[idx].entity_id}: ${
+                r.reason instanceof Error ? r.reason.message : '失败'
+              }`
+            : null,
+        )
+        .filter(Boolean)
+      if (failReasons.length === 0) {
+        setTestSpeakFeedback({
+          type: 'ok',
+          text:
+            notifySpeakers.length === 1
+              ? '测试语音已发送到音箱'
+              : `已同时向 ${okCount} 台音箱发送测试语音`,
+        })
+      } else {
+        setTestSpeakFeedback({
+          type: 'err',
+          text: `成功 ${okCount}/${notifySpeakers.length} 台；失败：${failReasons.join('；')}`,
+        })
+      }
     } finally {
       setTestingSpeak(false)
     }
@@ -597,9 +628,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     setRestDurationMin(15)
     setActiveThresholdKBps(50)
     setNotifyEnabled(false)
-    setNotifyEntityId('')
-    setNotifyEntityName('')
-    setNotifySpeakMode('auto')
+    setNotifySpeakers([])
     setNotifyTTSEntity('')
     setNotifyAdvanceMin(3)
     setNotifyBeforeBlock(true)
@@ -652,9 +681,19 @@ export function DevicesPage({ user }: { user: UserInfo }) {
       const nc = cfg.notification
       if (nc && nc.enabled) {
         setNotifyEnabled(true)
-        setNotifyEntityId(nc.entity_id || '')
-        setNotifyEntityName(nc.entity_name || '')
-        setNotifySpeakMode(nc.speak_mode || 'auto')
+        const resolved: NotifySpeakerTarget[] =
+          nc.speakers && nc.speakers.length > 0
+            ? nc.speakers
+            : nc.entity_id
+              ? [
+                  {
+                    entity_id: nc.entity_id,
+                    entity_name: nc.entity_name || nc.entity_id,
+                    speak_mode: nc.speak_mode || 'auto',
+                  },
+                ]
+              : []
+        setNotifySpeakers(resolved)
         setNotifyTTSEntity(nc.tts_entity || '')
         setNotifyAdvanceMin(nc.advance_minutes > 0 ? nc.advance_minutes : 3)
         setNotifyBeforeBlock(!!nc.notify_before_block)
@@ -678,9 +717,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
         loadHASpeakers()
       } else {
         setNotifyEnabled(false)
-        setNotifyEntityId('')
-        setNotifyEntityName('')
-        setNotifySpeakMode('auto')
+        setNotifySpeakers([])
         setNotifyTTSEntity('')
         setNotifyAdvanceMin(3)
         setNotifyBeforeBlock(true)
@@ -740,9 +777,10 @@ export function DevicesPage({ user }: { user: UserInfo }) {
         notification: notifyEnabled
           ? {
               enabled: true,
-              entity_id: notifyEntityId,
-              entity_name: notifyEntityName,
-              speak_mode: notifySpeakMode || 'auto',
+              speakers: notifySpeakers,
+              entity_id: notifySpeakers[0]?.entity_id || '',
+              entity_name: notifySpeakers[0]?.entity_name || '',
+              speak_mode: notifySpeakers[0]?.speak_mode || 'auto',
               tts_entity: notifyTTSEntity,
               advance_minutes: Number(notifyAdvanceMin) || 3,
               notify_before_block: notifyBeforeBlock,
@@ -756,7 +794,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
               template_before_unblock: tplBeforeUnblock.trim(),
               template_on_unblock: tplOnUnblock.trim(),
             }
-          : { enabled: false, entity_id: '' },
+          : { enabled: false, speakers: [], entity_id: '' },
       },
     }
     try {
@@ -1233,14 +1271,27 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                               <span>{cardDisplay.subtitle}</span>
                               {(() => {
                                 const nc = parseWatchRestConfig(p.extra_config)?.notification
-                                if (!nc?.enabled || !nc.entity_id) return null
+                                if (!nc?.enabled) return null
+                                const spList =
+                                  nc.speakers && nc.speakers.length > 0
+                                    ? nc.speakers
+                                    : nc.entity_id
+                                      ? [{ entity_id: nc.entity_id, entity_name: nc.entity_name }]
+                                      : []
+                                if (spList.length === 0) return null
+                                const firstName = spList[0].entity_name || spList[0].entity_id
+                                const allNames = spList
+                                  .map((s) => s.entity_name || s.entity_id)
+                                  .join('、')
                                 return (
                                   <span
-                                    title={`已开启 Home Assistant 语音通知：${nc.entity_name || nc.entity_id}`}
+                                    title={`已开启 Home Assistant 语音通知：${allNames}`}
                                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200/80 text-[11px]"
                                   >
                                     <Volume2 className="w-3 h-3 shrink-0" />
-                                    {nc.entity_name || nc.entity_id}
+                                    {spList.length === 1
+                                      ? firstName
+                                      : `${firstName} 等 ${spList.length} 台`}
                                   </span>
                                 )
                               })()}
@@ -1914,52 +1965,110 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                           </div>
                         )}
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                          <div className="sm:col-span-2">
-                            <label className="block text-xs font-medium text-slate-700 mb-1">
-                              选择通知音箱（从 Home Assistant 拉取）
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="block text-xs font-medium text-slate-700">
+                              选择通知音箱（可多选，已选{' '}
+                              <span className="font-semibold text-sky-700">
+                                {notifySpeakers.length}
+                              </span>{' '}
+                              台，触发时将同时播报）
                             </label>
-                            <select
-                              value={notifyEntityId}
-                              onChange={(e) => {
-                                const id = e.target.value
-                                setNotifyEntityId(id)
-                                const found = haSpeakers.find((s) => s.entity_id === id)
-                                if (found) {
-                                  setNotifyEntityName(found.name)
-                                  setNotifySpeakMode(found.speak_mode || 'auto')
-                                } else {
-                                  setNotifyEntityName(id)
-                                }
-                              }}
-                              className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm"
-                            >
-                              <option value="">请选择一个音箱...</option>
-                              {notifyEntityId &&
-                                !haSpeakers.some((s) => s.entity_id === notifyEntityId) && (
-                                  <option value={notifyEntityId}>
-                                    {notifyEntityName || notifyEntityId} ({notifyEntityId})
-                                  </option>
-                                )}
-                              {haSpeakers.map((sp) => (
-                                <option key={sp.entity_id} value={sp.entity_id}>
-                                  {sp.is_offline ? '⚪ [离线] ' : '🟢 '}
-                                  {sp.name} · {sp.platform_hint} ({sp.entity_id})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
                             <button
                               type="button"
-                              disabled={!notifyEntityId || testingSpeak}
+                              disabled={notifySpeakers.length === 0 || testingSpeak}
                               onClick={handleTestSpeak}
-                              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
                             >
                               <Volume2 className="w-3.5 h-3.5" />
-                              {testingSpeak ? '播报中...' : '试播测试'}
+                              {testingSpeak
+                                ? '播报中...'
+                                : notifySpeakers.length > 1
+                                  ? `全部试播 (${notifySpeakers.length} 台)`
+                                  : '试播测试'}
                             </button>
+                          </div>
+
+                          <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
+                            {haSpeakers.length === 0 && notifySpeakers.length === 0 ? (
+                              <div className="p-3 text-xs text-slate-400 text-center">
+                                {loadingSpeakers
+                                  ? '正在从 Home Assistant 拉取音箱列表...'
+                                  : '暂无可选音箱，请先在系统设置配置 Home Assistant 后点击刷新'}
+                              </div>
+                            ) : (
+                              <>
+                                {/* 保留已保存但当前列表未返回的音箱，避免静默丢失 */}
+                                {notifySpeakers
+                                  .filter((s) => !haSpeakers.some((h) => h.entity_id === s.entity_id))
+                                  .map((sp) => (
+                                    <label
+                                      key={sp.entity_id}
+                                      className="flex items-center gap-2.5 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked
+                                        onChange={() => toggleNotifySpeaker(sp)}
+                                        className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
+                                      />
+                                      <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" />
+                                      <span className="font-medium text-slate-800 truncate">
+                                        {sp.entity_name || sp.entity_id}
+                                      </span>
+                                      <span className="text-slate-400 font-mono truncate ml-auto">
+                                        {sp.entity_id}
+                                      </span>
+                                    </label>
+                                  ))}
+                                {haSpeakers.map((sp) => {
+                                  const checked = notifySpeakers.some(
+                                    (s) => s.entity_id === sp.entity_id,
+                                  )
+                                  return (
+                                    <label
+                                      key={sp.entity_id}
+                                      className={`flex items-center gap-2.5 px-3 py-2 text-xs cursor-pointer transition-colors ${
+                                        checked ? 'bg-sky-50/70' : 'hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() =>
+                                          toggleNotifySpeaker({
+                                            entity_id: sp.entity_id,
+                                            entity_name: sp.name,
+                                            speak_mode: sp.speak_mode || 'auto',
+                                          })
+                                        }
+                                        className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
+                                      />
+                                      <span
+                                        title={sp.is_offline ? `离线 (${sp.state})` : `在线 (${sp.state})`}
+                                        className={`w-2 h-2 rounded-full shrink-0 ${
+                                          sp.is_offline ? 'bg-slate-300' : 'bg-emerald-500'
+                                        }`}
+                                      />
+                                      <span className="font-medium text-slate-800 truncate">
+                                        {sp.name}
+                                        {sp.is_offline && (
+                                          <span className="ml-1 text-[11px] text-slate-400 font-normal">
+                                            [离线]
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span className="text-[11px] text-slate-500 shrink-0">
+                                        {sp.platform_hint}
+                                      </span>
+                                      <span className="text-[11px] text-slate-400 font-mono truncate ml-auto">
+                                        {sp.entity_id}
+                                      </span>
+                                    </label>
+                                  )
+                                })}
+                              </>
+                            )}
                           </div>
                         </div>
 
@@ -1973,7 +2082,10 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                           </p>
                         )}
 
-                        {notifySpeakMode === 'tts_speak' && haTTSEngines.length > 0 && (
+                        {notifySpeakers.some(
+                          (s) => !s.speak_mode || s.speak_mode === 'tts_speak' || s.speak_mode === 'tts_service',
+                        ) &&
+                          haTTSEngines.length > 0 && (
                           <div className="max-w-md">
                             <label className="block text-xs font-medium text-slate-700 mb-1">
                               TTS 语音引擎（留空使用系统默认）

@@ -118,9 +118,16 @@ export interface DiscoveredClient {
   already_managed: boolean
 }
 
+export interface NotifySpeakerTarget {
+  entity_id: string
+  entity_name?: string
+  speak_mode?: string
+}
+
 export interface PolicyNotifyConfig {
   enabled: boolean
-  entity_id: string
+  speakers?: NotifySpeakerTarget[]
+  entity_id?: string
   entity_name?: string
   speak_mode?: string
   tts_entity?: string

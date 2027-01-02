@@ -585,13 +585,15 @@ func normalizeAndValidateNotify(n *domain.PolicyNotifyConfig) error {
 	if n == nil || !n.Enabled {
 		return nil
 	}
-	n.EntityID = strings.TrimSpace(n.EntityID)
-	n.EntityName = strings.TrimSpace(n.EntityName)
-	n.SpeakMode = strings.TrimSpace(n.SpeakMode)
-	n.TTSEntity = strings.TrimSpace(n.TTSEntity)
-	if n.EntityID == "" {
-		return fmt.Errorf("开启语音通知时请选择一个 Home Assistant 音箱")
+	speakers := n.ResolveSpeakers()
+	if len(speakers) == 0 {
+		return fmt.Errorf("开启语音通知时请至少选择一个 Home Assistant 音箱")
 	}
+	n.Speakers = speakers
+	n.EntityID = speakers[0].EntityID
+	n.EntityName = speakers[0].EntityName
+	n.SpeakMode = speakers[0].SpeakMode
+	n.TTSEntity = strings.TrimSpace(n.TTSEntity)
 	if n.AdvanceMinutes <= 0 {
 		n.AdvanceMinutes = 3
 	}

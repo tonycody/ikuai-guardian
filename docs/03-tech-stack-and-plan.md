@@ -75,9 +75,10 @@
   "active_threshold_kbps": 50,
   "notification": {
     "enabled": true,
-    "entity_id": "media_player.xiaomi_l05c",
-    "entity_name": "客厅小爱音箱",
-    "speak_mode": "xiaomi_miot",
+    "speakers": [
+      { "entity_id": "media_player.xiaomi_l05c", "entity_name": "客厅小爱音箱", "speak_mode": "xiaomi_miot" },
+      { "entity_id": "media_player.bedroom_speaker", "entity_name": "卧室音箱", "speak_mode": "tts_speak" }
+    ],
     "tts_entity": "",
     "advance_minutes": 3,
     "notify_before_block": true,

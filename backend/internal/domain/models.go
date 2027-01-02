@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const (
 	RoleSuperAdmin = "super_admin"
@@ -106,24 +109,67 @@ type WatchRestConfig struct {
 	HolidayEnd    string `json:"holiday_end,omitempty"`
 }
 
-// PolicyNotifyConfig 规则级 Home Assistant 音箱语音通知配置（可选）。
+// NotifySpeakerTarget 单个被选中的 Home Assistant 音箱目标。
+type NotifySpeakerTarget struct {
+	EntityID   string `json:"entity_id"`
+	EntityName string `json:"entity_name,omitempty"`
+	SpeakMode  string `json:"speak_mode,omitempty"` // auto | tts_speak | tts_service | notify | text_play | xiaomi_miot
+}
+
+// PolicyNotifyConfig 规则级 Home Assistant 音箱语音通知配置（可选，支持多音箱同时播报）。
 type PolicyNotifyConfig struct {
-	Enabled               bool   `json:"enabled"`
-	EntityID              string `json:"entity_id"`                          // HA 实体 ID，如 media_player.xxx / notify.xxx / text.xxx
-	EntityName            string `json:"entity_name,omitempty"`              // 冗余记录音箱友好名称，便于展示与日志记录
-	SpeakMode             string `json:"speak_mode,omitempty"`               // auto | tts_speak | tts_service | notify | text_play | xiaomi_miot
-	TTSEntity             string `json:"tts_entity,omitempty"`               // 可选覆盖平台默认 TTS 引擎
-	AdvanceMinutes        int    `json:"advance_minutes"`                    // 提前提醒分钟数（默认 3）
-	NotifyBeforeBlock     bool   `json:"notify_before_block"`                // 即将断网前提醒
-	NotifyOnBlock         bool   `json:"notify_on_block"`                    // 已断网/进入休息时提醒
-	NotifyBeforeUnblock   bool   `json:"notify_before_unblock"`              // 即将解除断网前提醒
-	NotifyOnUnblock       bool   `json:"notify_on_unblock"`                  // 已解除断网/恢复上网时提醒
-	NotifyOnManual        *bool  `json:"notify_on_manual,omitempty"`         // 家长手动允许/禁止/恢复按规则切换时提醒（nil 兼容默认 true）
-	NotifyOnRuleChange    *bool  `json:"notify_on_rule_change,omitempty"`    // 手动重置计时或规则/设备启停变更时提醒（nil 兼容默认 true）
-	TemplateBeforeBlock   string `json:"template_before_block,omitempty"`    // 支持 {device} {minutes} {rule}
-	TemplateOnBlock       string `json:"template_on_block,omitempty"`        // 支持 {device} {minutes} {rule}
-	TemplateBeforeUnblock string `json:"template_before_unblock,omitempty"`  // 支持 {device} {minutes} {rule}
-	TemplateOnUnblock     string `json:"template_on_unblock,omitempty"`      // 支持 {device} {minutes} {rule}
+	Enabled               bool                  `json:"enabled"`
+	Speakers              []NotifySpeakerTarget `json:"speakers,omitempty"`               // 多选音箱目标列表
+	EntityID              string                `json:"entity_id,omitempty"`              // 兼容单选旧字段（自动与 Speakers[0] 对齐）
+	EntityName            string                `json:"entity_name,omitempty"`            // 兼容单选旧字段
+	SpeakMode             string                `json:"speak_mode,omitempty"`             // 兼容单选旧字段
+	TTSEntity             string                `json:"tts_entity,omitempty"`             // 可选覆盖平台默认 TTS 引擎
+	AdvanceMinutes        int                   `json:"advance_minutes"`                  // 提前提醒分钟数（默认 3）
+	NotifyBeforeBlock     bool                  `json:"notify_before_block"`              // 即将断网前提醒
+	NotifyOnBlock         bool                  `json:"notify_on_block"`                  // 已断网/进入休息时提醒
+	NotifyBeforeUnblock   bool                  `json:"notify_before_unblock"`            // 即将解除断网前提醒
+	NotifyOnUnblock       bool                  `json:"notify_on_unblock"`                // 已解除断网/恢复上网时提醒
+	NotifyOnManual        *bool                 `json:"notify_on_manual,omitempty"`       // 家长手动允许/禁止/恢复按规则切换时提醒（nil 兼容默认 true）
+	NotifyOnRuleChange    *bool                 `json:"notify_on_rule_change,omitempty"`  // 手动重置计时或规则/设备启停变更时提醒（nil 兼容默认 true）
+	TemplateBeforeBlock   string                `json:"template_before_block,omitempty"`  // 支持 {device} {minutes} {rule}
+	TemplateOnBlock       string                `json:"template_on_block,omitempty"`      // 支持 {device} {minutes} {rule}
+	TemplateBeforeUnblock string                `json:"template_before_unblock,omitempty"` // 支持 {device} {minutes} {rule}
+	TemplateOnUnblock     string                `json:"template_on_unblock,omitempty"`    // 支持 {device} {minutes} {rule}
+}
+
+// ResolveSpeakers 规范化并返回当前生效的音箱列表（自动兼容历史单选字段并按 entity_id 去重）。
+func (n *PolicyNotifyConfig) ResolveSpeakers() []NotifySpeakerTarget {
+	if n == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	out := make([]NotifySpeakerTarget, 0, len(n.Speakers)+1)
+	for _, sp := range n.Speakers {
+		eid := strings.TrimSpace(sp.EntityID)
+		if eid == "" {
+			continue
+		}
+		if _, dup := seen[eid]; dup {
+			continue
+		}
+		seen[eid] = struct{}{}
+		out = append(out, NotifySpeakerTarget{
+			EntityID:   eid,
+			EntityName: strings.TrimSpace(sp.EntityName),
+			SpeakMode:  strings.TrimSpace(sp.SpeakMode),
+		})
+	}
+	if len(out) == 0 {
+		eid := strings.TrimSpace(n.EntityID)
+		if eid != "" {
+			out = append(out, NotifySpeakerTarget{
+				EntityID:   eid,
+				EntityName: strings.TrimSpace(n.EntityName),
+				SpeakMode:  strings.TrimSpace(n.SpeakMode),
+			})
+		}
+	}
+	return out
 }
 
 // HomeAssistantConfig 平台级 Home Assistant 接入配置（单例记录）。

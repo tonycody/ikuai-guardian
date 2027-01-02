@@ -78,7 +78,7 @@ func (e *WatchRestEngine) evaluatePolicyNotifications(
 	overrides map[string]string,
 ) {
 	nc := cfg.Notification
-	if nc == nil || !nc.Enabled || strings.TrimSpace(nc.EntityID) == "" {
+	if nc == nil || !nc.Enabled || len(nc.ResolveSpeakers()) == 0 {
 		return
 	}
 
@@ -191,7 +191,7 @@ func (e *WatchRestEngine) NotifyPolicyEvent(device *domain.Device, p *domain.Con
 		return
 	}
 	nc := cfg.Notification
-	if nc == nil || !nc.Enabled || strings.TrimSpace(nc.EntityID) == "" {
+	if nc == nil || !nc.Enabled || len(nc.ResolveSpeakers()) == 0 {
 		return
 	}
 	if eventKind == "manual" && nc.NotifyOnManual != nil && !*nc.NotifyOnManual {
@@ -203,7 +203,7 @@ func (e *WatchRestEngine) NotifyPolicyEvent(device *domain.Device, p *domain.Con
 	e.dispatchVoiceNotification(device, p, *nc, action, message)
 }
 
-// NotifyDeviceEvent 在设备发生手动允许/禁止/恢复按规则或总开关切换时，向该设备规则绑定的音箱（按实体去重）播报提醒。
+// NotifyDeviceEvent 在设备发生手动允许/禁止/恢复按规则或总开关切换时，向该设备规则绑定的所有音箱（按实体去重）同时播报提醒。
 func (e *WatchRestEngine) NotifyDeviceEvent(device *domain.Device, eventKind, action, message string) {
 	if device == nil {
 		return
@@ -223,7 +223,7 @@ func (e *WatchRestEngine) NotifyDeviceEvent(device *domain.Device, eventKind, ac
 			continue
 		}
 		nc := cfg.Notification
-		if nc == nil || !nc.Enabled || strings.TrimSpace(nc.EntityID) == "" {
+		if nc == nil || !nc.Enabled {
 			continue
 		}
 		if eventKind == "manual" && nc.NotifyOnManual != nil && !*nc.NotifyOnManual {
@@ -232,12 +232,13 @@ func (e *WatchRestEngine) NotifyDeviceEvent(device *domain.Device, eventKind, ac
 		if eventKind == "rule_change" && nc.NotifyOnRuleChange != nil && !*nc.NotifyOnRuleChange {
 			continue
 		}
-		eid := strings.TrimSpace(nc.EntityID)
-		if _, dup := sentEntity[eid]; dup {
-			continue
+		for _, sp := range nc.ResolveSpeakers() {
+			if _, dup := sentEntity[sp.EntityID]; dup {
+				continue
+			}
+			sentEntity[sp.EntityID] = struct{}{}
+			e.dispatchSingleSpeaker(device, p, sp, nc.TTSEntity, action, message)
 		}
-		sentEntity[eid] = struct{}{}
-		e.dispatchVoiceNotification(device, p, *nc, action, message)
 	}
 }
 
@@ -248,13 +249,26 @@ func (e *WatchRestEngine) dispatchVoiceNotification(
 	action string,
 	message string,
 ) {
+	for _, sp := range nc.ResolveSpeakers() {
+		e.dispatchSingleSpeaker(device, p, sp, nc.TTSEntity, action, message)
+	}
+}
+
+func (e *WatchRestEngine) dispatchSingleSpeaker(
+	device *domain.Device,
+	p *domain.ControlPolicy,
+	sp domain.NotifySpeakerTarget,
+	ruleTTSEntity string,
+	action string,
+	message string,
+) {
 	rid := device.RouterID
 	did := device.ID
 	deviceAlias := device.Alias
 	policyID := p.ID
-	speakerLabel := strings.TrimSpace(nc.EntityName)
+	speakerLabel := strings.TrimSpace(sp.EntityName)
 	if speakerLabel == "" {
-		speakerLabel = nc.EntityID
+		speakerLabel = sp.EntityID
 	}
 
 	go func() {
@@ -269,7 +283,7 @@ func (e *WatchRestEngine) dispatchVoiceNotification(
 				Action:     action,
 				TargetType: "policy",
 				TargetID:   fmt.Sprintf("%d", policyID),
-				Detail:     fmt.Sprintf("向音箱「%s」(%s) 发送语音通知失败：平台未启用或未配置 Home Assistant（原计划播报：%s）", speakerLabel, nc.EntityID, message),
+				Detail:     fmt.Sprintf("向音箱「%s」(%s) 发送语音通知失败：平台未启用或未配置 Home Assistant（原计划播报：%s）", speakerLabel, sp.EntityID, message),
 				Status:     "failed",
 			}).Error
 			return
@@ -286,13 +300,13 @@ func (e *WatchRestEngine) dispatchVoiceNotification(
 				Action:     action,
 				TargetType: "policy",
 				TargetID:   fmt.Sprintf("%d", policyID),
-				Detail:     fmt.Sprintf("向音箱「%s」(%s) 发送语音通知失败：Home Assistant 访问令牌无效（原计划播报：%s）", speakerLabel, nc.EntityID, message),
+				Detail:     fmt.Sprintf("向音箱「%s」(%s) 发送语音通知失败：Home Assistant 访问令牌无效（原计划播报：%s）", speakerLabel, sp.EntityID, message),
 				Status:     "failed",
 			}).Error
 			return
 		}
 
-		ttsEntity := strings.TrimSpace(nc.TTSEntity)
+		ttsEntity := strings.TrimSpace(ruleTTSEntity)
 		if ttsEntity == "" {
 			ttsEntity = haCfg.DefaultTTSEntity
 		}
@@ -302,9 +316,9 @@ func (e *WatchRestEngine) dispatchVoiceNotification(
 
 		client := homeassistant.NewClient(haCfg.BaseURL, plainToken)
 		err = client.Speak(ctx, homeassistant.SpeakRequest{
-			EntityID:   nc.EntityID,
+			EntityID:   sp.EntityID,
 			EntityName: speakerLabel,
-			SpeakMode:  nc.SpeakMode,
+			SpeakMode:  sp.SpeakMode,
 			TTSEntity:  ttsEntity,
 			Message:    message,
 		})
@@ -319,7 +333,7 @@ func (e *WatchRestEngine) dispatchVoiceNotification(
 				Action:     action,
 				TargetType: "policy",
 				TargetID:   fmt.Sprintf("%d", policyID),
-				Detail:     fmt.Sprintf("向音箱「%s」(%s) 发送语音通知失败：%s（原计划播报：%s）", speakerLabel, nc.EntityID, err.Error(), message),
+				Detail:     fmt.Sprintf("向音箱「%s」(%s) 发送语音通知失败：%s（原计划播报：%s）", speakerLabel, sp.EntityID, err.Error(), message),
 				Status:     "failed",
 			}).Error
 			return
@@ -334,7 +348,7 @@ func (e *WatchRestEngine) dispatchVoiceNotification(
 			Action:     action,
 			TargetType: "policy",
 			TargetID:   fmt.Sprintf("%d", policyID),
-			Detail:     fmt.Sprintf("已向音箱「%s」(%s) 发送语音通知：%s", speakerLabel, nc.EntityID, message),
+			Detail:     fmt.Sprintf("已向音箱「%s」(%s) 发送语音通知：%s", speakerLabel, sp.EntityID, message),
 			Status:     "success",
 		}).Error
 	}()
