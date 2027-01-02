@@ -4,7 +4,7 @@
 
 1. **应用编排 + 路由器底层执行（App-Orchestrated, Router-Enforced）**：
    - 在爱快 4.0 路由器侧，为每条托管规则创建一条全天（`00:00-23:59`, `1234567`）MAC 访问控制规则（`/api/v4.0/security/mac-rules`）。
-   - 由后端 `WatchRestEngine`（每 15 秒轮询 `clients-online`）统一计算中国法定节假日、跨午夜时间窗、设备级多规则聚合、1 分钟滑动窗口峰值活跃判定以及使用/暂停/强制休息状态机。
+   - 由后端 `WatchRestEngine`（每 15 秒轮询 `clients-online` 与 `clients-traffic-summary`）统一计算中国法定节假日、跨午夜时间窗、设备级多规则聚合、1 分钟真实平均速率活跃判定、使用/暂停/强制休息状态机以及 Home Assistant 异步语音提醒。
 2. **边沿触发下发 + 3 分钟存在性对账**：
    - **边沿触发（Edge-Triggered）**：仅当规则计算出的期望通断状态相对上次本系统下发状态发生变化（或服务启动首次对齐）时，才向爱快下发 `PATCH /security/mac-rules/{id}`；同一状态持续期间，若用户在爱快原生后台临时手动开关该规则，本系统尊重该手动操作，绝不强行覆盖纠偏。
    - **存在性自愈对账**：每 3 分钟拉取一次爱快真实 MAC 规则列表（`GET /security/mac-rules`），校验规则是否真实存在于路由器上（规避爱快对不存在的 `rowid` 静默返回 `code=0` 的固件特性），若规则缺失则自动重建并更新 `rowid`。
@@ -37,21 +37,24 @@ flowchart TB
             HolidayH["HolidayHandler\n(节假日查询 / 手动覆盖 / 触发同步)"]
             ActivityH["ActivityHandler\n(设备·规则·全局动态 / CSV导出 / 清理)"]
             VersionH["VersionHandler\n(GitHub Releases/Tags 新版本检测 6h缓存)"]
+            HAH["HomeAssistantHandler\n(HA接入配置 / 连通测试 / 音箱发现 / 试播)"]
         end
 
         subgraph Engine["后台调度引擎 (scheduler)"]
-            WatchEngine["WatchRestEngine (每15秒)\n1m峰值滑动窗 / 跨午夜节假日 / 设备级聚合 / 边沿触发 / 3m存在性对账"]
+            WatchEngine["WatchRestEngine (每15秒)\n1m真实均速 / 跨午夜节假日 / 设备级聚合 / 边沿触发 / 3m存在性对账 / HA语音通知"]
             HolidaySync["HolidaySyncer (启动+每日)\nholiday-cn 多CDN同步 -> OnHolidaysChanged"]
         end
 
         Crypto["AES-256-GCM 凭据加密 (crypto)"]
         SDK["爱快 4.0 SDK 适配层 (ikuai)\nKeep-Alive(10s) / EOF自动重试 / nil清洗 / ig_扫尾"]
+        HAClient["Home Assistant REST 客户端 (homeassistant)\n音箱发现 / 离线预检 / tts·notify·text·xiaomi_miot"]
         DB[("SQLite (WAL)\n./data/ikuai-guardian.db")]
         SecretFile[("持久化密钥\n./data/.jwt_secret")]
     end
 
     subgraph External["外部与局域网依赖"]
-        IKAPI["爱快 4.0 路由器 (/api/v4.0)\nclients-online/offline / mac-mode / mac-rules"]
+        IKAPI["爱快 4.0 路由器 (/api/v4.0)\nclients-online / traffic-summary / mac-mode / mac-rules"]
+        HAAPI["Home Assistant (/api)\nstates / services / tts·notify·text"]
         CDN["中国节假日数据源\nholiday-cn (多CDN冗余)"]
         GH["GitHub API\nReleases / Tags 版本检测"]
     end
@@ -61,13 +64,16 @@ flowchart TB
     Handlers --> Crypto
     Handlers --> DB
     Handlers --> SDK
+    Handlers --> HAClient
     Engine --> Crypto
     Engine --> DB
     Engine --> SDK
+    Engine -->|异步非阻塞| HAClient
     HolidaySync -->|HTTPS| CDN
     HolidaySync -->|热重算| WatchEngine
     VersionH -->|HTTPS| GH
     SDK -->|HTTPS Bearer Token| IKAPI
+    HAClient -->|HTTP/HTTPS Bearer Token| HAAPI
     Backend -.-> SecretFile
 ```
 
@@ -103,6 +109,15 @@ stateDiagram-v2
 - **强制休息期**：基于绝对时间戳 `rest_until` 判断，服务关闭 20 分钟后重启，首轮 Tick 1 秒内即可识别已休满并自动向爱快下发恢复放行；
 - **离线清零期**：离线/待机期间按真实经过时间 `now - last_tick_at` 累加（不截断为 120s），停服期间的离线时长同样精准计入；
 - **活跃使用期**：单次重启补算上限 120s，避免长时间停服误算使用时长。
+
+### 3.3 Home Assistant 异步语音通知与离线校验机制
+- **4 类通知时机与精准去重**：
+  - `notify.before_block`（即将断网前 N 分钟）：覆盖计时循环剩余可用时长 `<= N` 分钟（按单次循环周期去重，进入休息或清零后重置）以及允许时段即将结束/禁止时段即将开始（按目标时间点去重）；
+  - `notify.on_block`（已断网/进入强制休息）：仅在真实由放行跃迁至 `resting` / `blocked_window` 时触发；
+  - `notify.before_unblock`（即将解除断网前 N 分钟）：覆盖 `resting` 的 `RestUntil` 倒计时与 `blocked_window` 的下一次允许时段起点倒计时（按目标时间点去重）；
+  - `notify.on_unblock`（已解除断网/恢复上网）：仅在真实由 `resting` / `blocked_window` 跃迁回放行时触发。
+- **播报前在线预检**：调用 `/api/states/{entity_id}` 校验音箱状态——`unavailable` 统一判定为离线并返回 `ErrSpeakerOffline`；`media_player.*` 的 `unknown`/空状态亦判定为离线，而 `notify.*` / `text.*` 仅 `unavailable` 视为离线（兼容 HA `NotifyEntity` 首次未触发前状态为 `unknown` 的原生行为）。
+- **异步隔离与审计落库**：每次语音播报在独立 Goroutine 中执行（10 秒超时），绝不阻塞 15 秒主调度循环与爱快规则下发；无论成功、音箱离线或网络失败，均向 `audit_logs` 写入 `category=execution` 完整记录。
 
 ---
 
@@ -173,8 +188,19 @@ erDiagram
         int accumulated_idle_sec
         datetime rest_until
         bool last_active
-        int64 last_traffic_bps "1分钟滑动窗口峰值 B/s"
+        int64 last_traffic_bps "1分钟真实均速 B/s"
         datetime last_tick_at
+    }
+
+    home_assistant_configs {
+        uint id PK "单例(ID=1)"
+        bool enabled
+        string base_url
+        string token "AES-256-GCM 密文(enc:v1:...)"
+        string default_tts_entity
+        string status "online|offline|unknown"
+        datetime last_checked_at
+        string last_error
     }
 
     holiday_overrides {
@@ -209,6 +235,6 @@ erDiagram
 
 ## 5. 安全与交付架构
 
-- **凭据加密与密钥持久化**：未配置 `IG_SECRET_KEY` 时自动在 `./data/.jwt_secret` 生成并持久化 32 字节随机密钥；路由器 Token 采用 `AES-256-GCM`（`enc:v1:` 前缀）加密存储。
+- **凭据加密与密钥持久化**：未配置 `IG_SECRET_KEY` 时自动在 `./data/.jwt_secret` 生成并持久化 32 字节随机密钥；路由器 Token 与 Home Assistant 长期访问令牌均采用 `AES-256-GCM`（`enc:v1:` 前缀）加密存储。
 - **Docker 权限自适应**：容器通过 `su-exec` 入口脚本在启动时自动 `chown -R guardian:guardian /app/data` 并降权运行（若宿主机文件系统不支持 `chown` 则平滑降级以 root 运行），彻底消除 SQLite 挂载目录权限报错。
 - **GHCR 镜像发布**：仅在推送不带 `v` 前缀的语义化版本标签（如 `0.1.2`）或手动触发 `workflow_dispatch` 时构建 `linux/amd64` + `linux/arm64` 多架构镜像。
