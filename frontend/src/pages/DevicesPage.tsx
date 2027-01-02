@@ -2147,18 +2147,30 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                                         className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
                                       />
                                       <span
-                                        title={sp.is_offline ? `离线 (${sp.state})` : `在线 (${sp.state})`}
+                                        title={
+                                          sp.is_offline
+                                            ? `离线 · HA状态: ${sp.state || 'unknown'}`
+                                            : `在线 · HA状态: ${sp.state || 'ready'}`
+                                        }
                                         className={`w-2 h-2 rounded-full shrink-0 ${
                                           sp.is_offline ? 'bg-slate-300' : 'bg-emerald-500'
                                         }`}
                                       />
-                                      <span className="font-medium text-slate-800 truncate">
+                                      <span
+                                        className={`font-medium truncate ${
+                                          sp.is_offline ? 'text-slate-400' : 'text-slate-800'
+                                        }`}
+                                      >
                                         {sp.name}
-                                        {sp.is_offline && (
-                                          <span className="ml-1 text-[11px] text-slate-400 font-normal">
-                                            [离线]
-                                          </span>
-                                        )}
+                                      </span>
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                                          sp.is_offline
+                                            ? 'bg-slate-100 text-slate-500'
+                                            : 'bg-emerald-50 text-emerald-700'
+                                        }`}
+                                      >
+                                        {sp.is_offline ? '离线' : '在线'}
                                       </span>
                                       <span className="text-[11px] text-slate-400 truncate ml-auto shrink-0">
                                         {sp.platform_hint}

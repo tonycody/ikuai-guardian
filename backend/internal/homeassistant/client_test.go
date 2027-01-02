@@ -137,3 +137,38 @@ func TestDiscoverSpeakersAndSpeakDispatch(t *testing.T) {
 		t.Fatalf("unexpected text_play call: path=%s body=%+v", calledPath, calledBody)
 	}
 }
+
+func TestOfflineDetectionAllStates(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/states":
+			_ = json.NewEncoder(w).Encode([]StateItem{
+				{EntityID: "media_player.tv_off", State: "off", Attributes: map[string]any{"friendly_name": "已关机音箱"}},
+				{EntityID: "media_player.online_idle", State: "idle", Attributes: map[string]any{"friendly_name": "在线待机音箱"}},
+				{EntityID: "notify.xiaomi_cn_999_l05c_play_text", State: "unknown", Attributes: map[string]any{"friendly_name": "断电小爱"}},
+				{EntityID: "sensor.xiaomi_cn_999_l05c_status", State: "unavailable", Attributes: map[string]any{}},
+			})
+		case "/api/services":
+			_ = json.NewEncoder(w).Encode([]serviceDomain{})
+		}
+	}))
+	defer srv.Close()
+
+	disc, err := NewClient(srv.URL, "tok").DiscoverSpeakers(context.Background())
+	if err != nil {
+		t.Fatalf("DiscoverSpeakers failed: %v", err)
+	}
+	byID := map[string]SpeakerEntity{}
+	for _, s := range disc.Speakers {
+		byID[s.EntityID] = s
+	}
+	if !byID["media_player.tv_off"].IsOffline {
+		t.Fatal("media_player with state=off should be marked offline")
+	}
+	if byID["media_player.online_idle"].IsOffline {
+		t.Fatal("media_player with state=idle should be marked online")
+	}
+	if !byID["notify.xiaomi_cn_999_l05c_play_text"].IsOffline {
+		t.Fatal("xiaomi notify entity whose sibling sensor is unavailable should be marked offline")
+	}
+}

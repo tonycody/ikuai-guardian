@@ -49,10 +49,10 @@
 
 ## 四、音箱离线校验与异步防阻塞保障
 
-1. **播报前在线预检**：每次调用播报服务前，先请求 `GET /api/states/{entity_id}`：
-   - 若返回 `404` 或状态为 `unavailable` → 直接判定离线（`ErrSpeakerOffline`），不发送无效服务调用；
-   - `media_player.*` 的 `unknown` / 空状态同样判定离线；
-   - `notify.*` / `text.*` 仅 `unavailable` 判定离线（兼容 Home Assistant `NotifyEntity` 启动后首次触发前状态为 `unknown` 的原生行为）。
+1. **播报前在线预检与全状态离线识别**：
+   - 通用离线态：实体不存在（`404`）或状态为 `unavailable` / `offline` / `disconnected` / `dead`，或实体属性中 `available=false` / `online=false` / `connected=false` / `status=offline`，均直接判定离线（`ErrSpeakerOffline`）；
+   - `media_player.*`：额外将 `off` / `unknown` / 空状态判定为离线/已关机不可播报；
+   - `notify.*` / `text.*`：兼容 Home Assistant `NotifyEntity` 首次触发前为 `unknown` 的原生行为，同时在音箱发现阶段自动关联扫描同物理设备前缀（如 `xiaomi_cn_<did>_<model>`）的其它实体，若同设备关联实体已 `unavailable` 则准确标为离线。
 2. **异步非阻塞执行**：语音通知全部在独立 Goroutine 中执行（单次请求 10 秒超时），无论 HA 响应慢、断网还是音箱离线，都**绝不影响**爱快路由器的定时断网与放行。
 3. **完整行为审计**：每个音箱的播报结果（成功或离线/异常失败原因 + 原计划播报文案）均会独立写入 `audit_logs`（`category = execution`），可在全局「审计与动态」或设备/规则动态弹窗中查看。
 

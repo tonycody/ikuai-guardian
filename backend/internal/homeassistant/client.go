@@ -206,6 +206,23 @@ func (c *Client) DiscoverSpeakers(ctx context.Context) (*DiscoveryResult, error)
 	}
 	sort.Strings(ttsServices)
 
+	// 预扫描同设备前缀的关联实体状态（用于解决 xiaomi_home / xiaomi_miot 中 notify.* / text.* 实体自身为 unknown，但同设备 media_player/sensor 已 unavailable 的情况）
+	devicePrefixOffline := make(map[string]bool)
+	devicePrefixOnline := make(map[string]bool)
+	for _, st := range states {
+		prefix := extractDevicePrefix(st.EntityID)
+		if prefix == "" {
+			continue
+		}
+		dom := strings.SplitN(st.EntityID, ".", 2)[0]
+		s := strings.ToLower(strings.TrimSpace(st.State))
+		if s == "unavailable" || s == "offline" || s == "disconnected" {
+			devicePrefixOffline[prefix] = true
+		} else if dom != "notify" && dom != "text" && s != "unknown" && s != "" && s != "off" {
+			devicePrefixOnline[prefix] = true
+		}
+	}
+
 	speakers := make([]SpeakerEntity, 0)
 	ttsEngines := make([]TTSEngine, 0)
 	seenTTS := make(map[string]struct{})
@@ -217,7 +234,14 @@ func (c *Client) DiscoverSpeakers(ctx context.Context) (*DiscoveryResult, error)
 		}
 		domainName := parts[0]
 		friendly := friendlyName(st)
-		offline := isOfflineState(domainName, st.State)
+		offline := isEntityOffline(domainName, st)
+		if !offline && (domainName == "notify" || domainName == "text") {
+			if prefix := extractDevicePrefix(st.EntityID); prefix != "" {
+				if devicePrefixOffline[prefix] && !devicePrefixOnline[prefix] {
+					offline = true
+				}
+			}
+		}
 
 		switch domainName {
 		case "tts":
@@ -326,7 +350,7 @@ func (c *Client) Speak(ctx context.Context, req SpeakRequest) error {
 		displayName = friendlyName(*st)
 	}
 	domainName := strings.SplitN(entityID, ".", 2)[0]
-	if isOfflineState(domainName, st.State) {
+	if isEntityOffline(domainName, *st) {
 		return fmt.Errorf("%w: 音箱「%s」(%s) 当前离线（状态：%s）", ErrSpeakerOffline, displayName, entityID, st.State)
 	}
 
@@ -417,17 +441,52 @@ func (c *Client) Speak(ctx context.Context, req SpeakRequest) error {
 	}
 }
 
-func isOfflineState(domainName, state string) bool {
-	s := strings.ToLower(strings.TrimSpace(state))
-	if s == "unavailable" {
+func isEntityOffline(domainName string, st StateItem) bool {
+	s := strings.ToLower(strings.TrimSpace(st.State))
+	switch s {
+	case "unavailable", "offline", "disconnected", "dead":
 		return true
 	}
-	// notify.* / text.* 实体在 HA 启动后未触发过时状态可能为 unknown，仅 unavailable 表示真正离线；
-	// media_player.* 在线时始终有明确状态（idle/playing/paused/off/standby），unknown/空即离线。
+
+	// 检查常见集成的离线属性字段
+	if st.Attributes != nil {
+		if v, ok := st.Attributes["available"].(bool); ok && !v {
+			return true
+		}
+		if v, ok := st.Attributes["online"].(bool); ok && !v {
+			return true
+		}
+		if v, ok := st.Attributes["connected"].(bool); ok && !v {
+			return true
+		}
+		if v, ok := st.Attributes["status"].(string); ok {
+			sv := strings.ToLower(strings.TrimSpace(v))
+			if sv == "offline" || sv == "unavailable" || sv == "disconnected" {
+				return true
+			}
+		}
+	}
+
+	// notify.* / text.* 实体在 HA 启动后未触发过时状态常为 unknown，不能单凭 unknown 判离线（由同设备关联实体补充判断）
 	if domainName == "notify" || domainName == "text" {
 		return false
 	}
-	return s == "unknown" || s == ""
+
+	// media_player.*：处于 unknown / off / 空 时视为离线或已关机不可播报
+	return s == "unknown" || s == "off" || s == ""
+}
+
+// extractDevicePrefix 提取同一物理设备的实体前缀（如 xiaomi_cn_123456_l05c），用于关联判定 notify/text 的设备在线状态。
+func extractDevicePrefix(entityID string) string {
+	parts := strings.SplitN(entityID, ".", 2)
+	if len(parts) != 2 {
+		return ""
+	}
+	tokens := strings.Split(parts[1], "_")
+	if len(tokens) >= 4 && (tokens[0] == "xiaomi" || tokens[0] == "mico" || tokens[0] == "xiaoai") {
+		return strings.Join(tokens[:4], "_")
+	}
+	return ""
 }
 
 func friendlyName(st StateItem) string {
