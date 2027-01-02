@@ -409,6 +409,7 @@ func (h *DeviceHandler) SetManualMode(c *gin.Context) {
 	}
 	client := ikuai.NewClient(router.BaseURL, plainToken)
 
+	prevMode := device.ManualMode
 	switch mode {
 	case "allow":
 		// 强制允许上网：立即停用爱快上该设备的全部规则（包括手动断网规则与所有策略规则）
@@ -542,18 +543,30 @@ func (h *DeviceHandler) SetManualMode(c *gin.Context) {
 	case "block":
 		desc = fmt.Sprintf("手动设置设备「%s」(%s)为「禁止上网」（最高优先级，所有规则暂不执行）", device.Alias, device.MAC)
 	default:
-		desc = fmt.Sprintf("取消设备「%s」(%s)的手动覆盖，已恢复按管控规则自动执行", device.Alias, device.MAC)
+		if prevMode == "allow" {
+			desc = fmt.Sprintf("取消设备「%s」(%s)的手动允许上网，已恢复按管控规则自动执行", device.Alias, device.MAC)
+		} else if prevMode == "block" {
+			desc = fmt.Sprintf("取消设备「%s」(%s)的手动禁止上网，已恢复按管控规则自动执行", device.Alias, device.MAC)
+		} else {
+			desc = fmt.Sprintf("取消设备「%s」(%s)的手动覆盖，已恢复按管控规则自动执行", device.Alias, device.MAC)
+		}
 	}
 	recordOperation(h.db, c, &rid, &did, device.Alias, act, "device", strconv.FormatUint(uint64(device.ID), 10), desc)
 	if h.engine != nil {
 		var voiceMsg string
 		switch mode {
 		case "allow":
-			voiceMsg = fmt.Sprintf("%s已临时允许上网", device.Alias)
+			voiceMsg = fmt.Sprintf("%s已手动允许上网", device.Alias)
 		case "block":
-			voiceMsg = fmt.Sprintf("%s已被手动禁止上网", device.Alias)
+			voiceMsg = fmt.Sprintf("%s已手动禁止上网", device.Alias)
 		default:
-			voiceMsg = fmt.Sprintf("%s已恢复按规则自动控制", device.Alias)
+			if prevMode == "allow" {
+				voiceMsg = fmt.Sprintf("%s已取消手动允许上网，恢复按规则自动控制", device.Alias)
+			} else if prevMode == "block" {
+				voiceMsg = fmt.Sprintf("%s已取消手动禁止上网，恢复按规则自动控制", device.Alias)
+			} else {
+				voiceMsg = fmt.Sprintf("%s已恢复按规则自动控制", device.Alias)
+			}
 		}
 		h.engine.NotifyDeviceEvent(&device, "manual", "notify.manual_"+mode, voiceMsg)
 	}

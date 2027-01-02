@@ -24,6 +24,7 @@ import {
   Wifi,
   WifiOff,
   Volume2,
+  Info,
 } from 'lucide-react'
 import {
   ActivityLog,
@@ -260,6 +261,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [tplBeforeUnblock, setTplBeforeUnblock] = useState('')
   const [tplOnUnblock, setTplOnUnblock] = useState('')
   const [showNotifyTemplates, setShowNotifyTemplates] = useState(false)
+  const [showPrinciplePreview, setShowPrinciplePreview] = useState(false)
 
   const [haSpeakers, setHaSpeakers] = useState<HASpeakerEntity[]>([])
   const [haTTSEngines, setHaTTSEngines] = useState<HATTSEngine[]>([])
@@ -642,6 +644,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
     setTplBeforeUnblock('')
     setTplOnUnblock('')
     setShowNotifyTemplates(false)
+    setShowPrinciplePreview(false)
     setSpeakerErr('')
     setTestSpeakFeedback(null)
   }
@@ -1648,9 +1651,24 @@ export function DevicesPage({ user }: { user: UserInfo }) {
           <div className="w-full max-w-2xl bg-white rounded-2xl shadow-xl border border-slate-200 p-6 my-8 space-y-5">
             <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900">
-                  {editingPolicy ? `修改管控规则：${editingPolicy.name}` : '新增管控规则'}
-                </h2>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-lg font-semibold text-slate-900">
+                    {editingPolicy ? `修改管控规则：${editingPolicy.name}` : '新增管控规则'}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowPrinciplePreview((v) => !v)}
+                    title="点击查看爱快 4.0 配置与触发原理预览"
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                      showPrinciplePreview
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100'
+                    }`}
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                    原理
+                  </button>
+                </div>
                 <p className="text-xs text-slate-500 font-mono mt-1">
                   目标设备：{activeDevice.alias} · 所属路由：
                   {activeDevice.router_name || `#${activeDevice.router_id}`} · MAC：
@@ -2249,7 +2267,8 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     )}
                   </div>
 
-                  {/* 5. 爱快 4.0 配置与触发原理实时预览 */}
+                  {/* 5. 爱快 4.0 配置与触发原理实时预览（点击顶部 ⓘ 原理按钮按需展开） */}
+                  {showPrinciplePreview && (
                   <div className="rounded-lg border border-sky-200 bg-sky-50 p-3.5 space-y-1.5 text-xs text-slate-700 leading-relaxed">
                     <p className="text-sm font-semibold text-sky-700">
                       爱快 4.0 配置与触发原理预览
@@ -2311,6 +2330,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       <span className="font-mono">ig_*</span> 规则，不影响爱快原有配置。
                     </p>
                   </div>
+                  )}
                 </div>
 
                 <div className="flex justify-end gap-2.5 pt-1">
