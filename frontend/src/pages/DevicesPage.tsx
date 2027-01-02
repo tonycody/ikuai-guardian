@@ -2303,7 +2303,19 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                                       </span>
                                     </label>
                                   ))}
-                                {haSpeakers.map((sp) => {
+                                {[...haSpeakers]
+                                  .sort((a, b) => {
+                                    const aChecked = notifySpeakers.some(
+                                      (s) => s.entity_id === a.entity_id,
+                                    )
+                                    const bChecked = notifySpeakers.some(
+                                      (s) => s.entity_id === b.entity_id,
+                                    )
+                                    if (aChecked !== bChecked) return aChecked ? -1 : 1
+                                    if (a.is_offline !== b.is_offline) return a.is_offline ? 1 : -1
+                                    return a.name.localeCompare(b.name, 'zh-CN')
+                                  })
+                                  .map((sp) => {
                                   const checked = notifySpeakers.some(
                                     (s) => s.entity_id === sp.entity_id,
                                   )
