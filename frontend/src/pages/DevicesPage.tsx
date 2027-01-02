@@ -1645,21 +1645,22 @@ export function DevicesPage({ user }: { user: UserInfo }) {
         </div>
       )}
 
-      {/* Modal 2: Dedicated Add / Edit Policy Modal */}
+      {/* Modal 2: Dedicated Add / Edit Policy Modal (固定页眉页脚 + 桌面端双栏布局，一屏完整展示) */}
       {activeDevice && canManage && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-xl border border-slate-200 p-6 my-8 space-y-5">
-            <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-semibold text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4">
+          <div className="w-full max-w-5xl max-h-[90vh] bg-white rounded-2xl shadow-xl border border-slate-200 flex flex-col overflow-hidden">
+            {/* Pinned Header */}
+            <div className="flex items-start justify-between gap-2 px-6 py-4 border-b border-slate-200 shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-lg font-semibold text-slate-900 truncate">
                     {editingPolicy ? `修改管控规则：${editingPolicy.name}` : '新增管控规则'}
                   </h2>
                   <button
                     type="button"
                     onClick={() => setShowPrinciplePreview((v) => !v)}
                     title="点击查看爱快 4.0 配置与触发原理预览"
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 ${
                       showPrinciplePreview
                         ? 'bg-sky-600 text-white'
                         : 'bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100'
@@ -1669,7 +1670,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     原理
                   </button>
                 </div>
-                <p className="text-xs text-slate-500 font-mono mt-1">
+                <p className="text-xs text-slate-500 font-mono mt-1 truncate">
                   目标设备：{activeDevice.alias} · 所属路由：
                   {activeDevice.router_name || `#${activeDevice.router_id}`} · MAC：
                   {activeDevice.mac}
@@ -1678,601 +1679,30 @@ export function DevicesPage({ user }: { user: UserInfo }) {
               <button
                 type="button"
                 onClick={closePolicyModal}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSavePolicy} className="space-y-4">
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1.5">控制模式</label>
-                    <div className="flex rounded-lg border border-slate-300 overflow-hidden text-sm">
+            <form onSubmit={handleSavePolicy} className="flex-1 flex flex-col min-h-0">
+              {/* Scrollable Body */}
+              <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+                {/* 按需展开：爱快 4.0 配置与触发原理实时预览 */}
+                {showPrinciplePreview && (
+                  <div className="rounded-xl border border-sky-200 bg-sky-50 p-3.5 space-y-1.5 text-xs text-slate-700 leading-relaxed">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-semibold text-sky-700">
+                        爱快 4.0 配置与触发原理预览
+                      </p>
                       <button
                         type="button"
-                        onClick={() => {
-                          setActionMode('allow')
-                          setWrStartTime('07:00')
-                          setWrEndTime('21:00')
-                        }}
-                        className={`flex-1 py-2 px-2 font-medium cursor-pointer ${
-                          actionMode === 'allow'
-                            ? 'bg-teal-600 text-white'
-                            : 'bg-white text-slate-600 hover:bg-slate-50'
-                        }`}
+                        onClick={() => setShowPrinciplePreview(false)}
+                        className="text-xs text-sky-700 hover:underline cursor-pointer"
                       >
-                        允许上网（默认断网）
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActionMode('block')
-                          setWrStartTime('22:00')
-                          setWrEndTime('07:00')
-                        }}
-                        className={`flex-1 py-2 px-2 font-medium cursor-pointer ${
-                          actionMode === 'block'
-                            ? 'bg-rose-600 text-white'
-                            : 'bg-white text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        禁止上网（默认有网）
+                        收起
                       </button>
                     </div>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                      规则名称（可选）
-                    </label>
-                    <input
-                      type="text"
-                      value={policyName}
-                      onChange={(e) => setPolicyName(e.target.value)}
-                      placeholder={
-                        cycleEnabled
-                          ? `留空自动生成：用 ${watchLimitMin} 分钟休 ${restDurationMin} 分钟`
-                          : wrAllDay
-                            ? `留空自动生成：全天${actionMode === 'allow' ? '可用' : '禁止'}`
-                            : `留空自动生成：${wrStartTime} ~ ${wrEndTime} 时段${actionMode === 'allow' ? '可用' : '禁止'}`
-                      }
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div
-                  className={`rounded-xl border p-4 space-y-4 text-sm ${
-                    actionMode === 'allow'
-                      ? 'border-teal-200 bg-teal-50/40'
-                      : 'border-rose-200 bg-rose-50/40'
-                  }`}
-                >
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {actionMode === 'allow'
-                      ? '当前为「允许上网模式」：设备默认保持断网，仅在下方勾选的日期与时段内允许上网。'
-                      : '当前为「禁止上网模式」：设备默认保持有网，仅在下方勾选的日期与时段内禁止上网（支持跨午夜如 22:00 ~ 07:00）。'}
-                  </p>
-
-                  {/* 1. 日期范围 */}
-                  <div className="space-y-2.5 pt-2 border-t border-slate-200/70">
-                    <label className="block text-sm font-semibold text-slate-800">
-                      1. 适用日期（可多选，自动对接中国法定节假日与调休表）
-                    </label>
-                    <div className="flex flex-wrap items-center gap-5">
-                      <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={wrApplyWorkday}
-                          onChange={(e) => setWrApplyWorkday(e.target.checked)}
-                          className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                        />
-                        工作日
-                      </label>
-                      <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={wrApplyHoliday}
-                          onChange={(e) => setWrApplyHoliday(e.target.checked)}
-                          className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                        />
-                        节假日
-                      </label>
-                      <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={wrApplyCustomRange}
-                          onChange={(e) => setWrApplyCustomRange(e.target.checked)}
-                          className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                        />
-                        自定义日期区间
-                      </label>
-                    </div>
-                    {wrApplyCustomRange && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                        <div>
-                          <label className="block text-sm text-slate-600 mb-1">开始日期</label>
-                          <input
-                            type="date"
-                            required
-                            value={wrDateStart}
-                            onChange={(e) => setWrDateStart(e.target.value)}
-                            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-sm text-slate-600 mb-1">结束日期</label>
-                          <input
-                            type="date"
-                            required
-                            value={wrDateEnd}
-                            onChange={(e) => setWrDateEnd(e.target.value)}
-                            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 2. 当天时段 */}
-                  <div className="space-y-2.5 pt-2.5 border-t border-slate-200/70">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="text-sm font-semibold text-slate-800">
-                        2. {actionMode === 'allow' ? '允许上网时段' : '禁止上网时段'}：
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setWrAllDay(true)}
-                        className={`px-3.5 py-1.5 rounded-lg border text-sm font-medium cursor-pointer ${
-                          wrAllDay
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                        }`}
-                      >
-                        全天
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setWrAllDay(false)}
-                        className={`px-3.5 py-1.5 rounded-lg border text-sm font-medium cursor-pointer ${
-                          !wrAllDay
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                        }`}
-                      >
-                        指定时间段
-                      </button>
-                    </div>
-                    {!wrAllDay && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-sm text-slate-600 mb-1">开始时间</label>
-                          <input
-                            type="time"
-                            value={wrStartTime}
-                            onChange={(e) => setWrStartTime(e.target.value)}
-                            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-sm text-slate-600 mb-1">结束时间</label>
-                          <input
-                            type="time"
-                            value={wrEndTime}
-                            onChange={(e) => setWrEndTime(e.target.value)}
-                            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 3. 使用计时循环（默认关闭，按需开启） */}
-                  <div className="space-y-3 pt-2.5 border-t border-slate-200/70">
-                    <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={cycleEnabled}
-                        onChange={(e) => setCycleEnabled(e.target.checked)}
-                        className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                      />
-                      3. 开启使用计时循环（可选，允许上网期间自动执行「用满休息」）
-                    </label>
-
-                    {cycleEnabled && (
-                      <>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                          <div>
-                            <label className="block text-sm font-medium text-slate-700 mb-1">
-                              单次可用时长（分钟）
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              value={watchLimitMin}
-                              onChange={(e) => setWatchLimitMin(Number(e.target.value))}
-                              className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-sm font-medium text-slate-700 mb-1">
-                              强制休息 / 清零（分钟）
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              value={restDurationMin}
-                              onChange={(e) => setRestDurationMin(Number(e.target.value))}
-                              className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-sm font-medium text-slate-700 mb-1">
-                              活跃流量阈值 (KB/s)
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              value={activeThresholdKBps}
-                              onChange={(e) => setActiveThresholdKBps(Number(e.target.value))}
-                              className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm font-mono"
-                            />
-                          </div>
-                        </div>
-                        <p className="text-xs text-slate-600 leading-relaxed">
-                          累计活跃使用满 {watchLimitMin} 分钟后自动断网休息 {restDurationMin}{' '}
-                          分钟；中途离线不足 {restDurationMin} 分钟继续累加，离线满 {restDurationMin}{' '}
-                          分钟则从头重新计时。流量阈值用于区分活跃使用与待机心跳（填 0 表示只要在线即计时）。
-                        </p>
-                      </>
-                    )}
-                  </div>
-
-                  {/* 4. Home Assistant 语音通知（可选） */}
-                  <div className="space-y-3 pt-2 border-t border-slate-200/70">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={notifyEnabled}
-                          onChange={(e) => {
-                            const next = e.target.checked
-                            setNotifyEnabled(next)
-                            if (next && haSpeakers.length === 0) {
-                              loadHASpeakers()
-                            }
-                          }}
-                          className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
-                        />
-                        <Volume2 className="w-4 h-4 text-sky-600" />
-                        4. 开启 Home Assistant 语音通知（可选）
-                      </label>
-                      {notifyEnabled && (
-                        <button
-                          type="button"
-                          disabled={loadingSpeakers}
-                          onClick={loadHASpeakers}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
-                        >
-                          <RefreshCw className={`w-3 h-3 ${loadingSpeakers ? 'animate-spin' : ''}`} />
-                          {loadingSpeakers ? '拉取中...' : '刷新音箱列表'}
-                        </button>
-                      )}
-                    </div>
-
-                    {notifyEnabled && (
-                      <div className="rounded-lg border border-slate-200 bg-white/80 p-3.5 space-y-3">
-                        {!haPlatformEnabled && (
-                          <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                            平台级 Home Assistant 集成当前未启用，保存后暂不会播报。请前往{' '}
-                            <Link to="/settings" className="underline font-semibold">
-                              系统设置
-                            </Link>{' '}
-                            开启集成。
-                          </div>
-                        )}
-
-                        {speakerErr && (
-                          <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-                            {speakerErr}。请先在{' '}
-                            <Link to="/settings" className="underline font-semibold">
-                              系统设置
-                            </Link>{' '}
-                            中配置并测试 Home Assistant 连接。
-                          </div>
-                        )}
-
-                        <div className="space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <label className="block text-xs font-medium text-slate-700">
-                              选择通知音箱（可多选，已选{' '}
-                              <span className="font-semibold text-sky-700">
-                                {notifySpeakers.length}
-                              </span>{' '}
-                              台，触发时将同时播报）
-                            </label>
-                            <button
-                              type="button"
-                              disabled={notifySpeakers.length === 0 || testingSpeak}
-                              onClick={handleTestSpeak}
-                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                              {testingSpeak
-                                ? '播报中...'
-                                : notifySpeakers.length > 1
-                                  ? `全部试播 (${notifySpeakers.length} 台)`
-                                  : '试播测试'}
-                            </button>
-                          </div>
-
-                          <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
-                            {haSpeakers.length === 0 && notifySpeakers.length === 0 ? (
-                              <div className="p-3 text-xs text-slate-400 text-center">
-                                {loadingSpeakers
-                                  ? '正在从 Home Assistant 拉取音箱列表...'
-                                  : '暂无可选音箱，请先在系统设置配置 Home Assistant 后点击刷新'}
-                              </div>
-                            ) : (
-                              <>
-                                {/* 保留已保存但当前列表未返回的音箱，避免静默丢失 */}
-                                {notifySpeakers
-                                  .filter((s) => !haSpeakers.some((h) => h.entity_id === s.entity_id))
-                                  .map((sp) => (
-                                    <label
-                                      key={sp.entity_id}
-                                      className="flex items-center gap-2.5 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked
-                                        onChange={() => toggleNotifySpeaker(sp)}
-                                        className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
-                                      />
-                                      <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" />
-                                      <span className="font-medium text-slate-800 truncate">
-                                        {sp.entity_name || sp.entity_id}
-                                      </span>
-                                      <span className="text-slate-400 font-mono truncate ml-auto">
-                                        {sp.entity_id}
-                                      </span>
-                                    </label>
-                                  ))}
-                                {haSpeakers.map((sp) => {
-                                  const checked = notifySpeakers.some(
-                                    (s) => s.entity_id === sp.entity_id,
-                                  )
-                                  return (
-                                    <label
-                                      key={sp.entity_id}
-                                      className={`flex items-center gap-2.5 px-3 py-2 text-xs cursor-pointer transition-colors ${
-                                        checked ? 'bg-sky-50/70' : 'hover:bg-slate-50'
-                                      }`}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        onChange={() =>
-                                          toggleNotifySpeaker({
-                                            entity_id: sp.entity_id,
-                                            entity_name: sp.name,
-                                            speak_mode: sp.speak_mode || 'auto',
-                                          })
-                                        }
-                                        className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
-                                      />
-                                      <span
-                                        title={sp.is_offline ? `离线 (${sp.state})` : `在线 (${sp.state})`}
-                                        className={`w-2 h-2 rounded-full shrink-0 ${
-                                          sp.is_offline ? 'bg-slate-300' : 'bg-emerald-500'
-                                        }`}
-                                      />
-                                      <span className="font-medium text-slate-800 truncate">
-                                        {sp.name}
-                                        {sp.is_offline && (
-                                          <span className="ml-1 text-[11px] text-slate-400 font-normal">
-                                            [离线]
-                                          </span>
-                                        )}
-                                      </span>
-                                      <span className="text-[11px] text-slate-500 shrink-0">
-                                        {sp.platform_hint}
-                                      </span>
-                                      <span className="text-[11px] text-slate-400 font-mono truncate ml-auto">
-                                        {sp.entity_id}
-                                      </span>
-                                    </label>
-                                  )
-                                })}
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        {testSpeakFeedback && (
-                          <p
-                            className={`text-xs ${
-                              testSpeakFeedback.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
-                            }`}
-                          >
-                            {testSpeakFeedback.text}
-                          </p>
-                        )}
-
-                        {notifySpeakers.some(
-                          (s) => !s.speak_mode || s.speak_mode === 'tts_speak' || s.speak_mode === 'tts_service',
-                        ) &&
-                          haTTSEngines.length > 0 && (
-                          <div className="max-w-md">
-                            <label className="block text-xs font-medium text-slate-700 mb-1">
-                              TTS 语音引擎（留空使用系统默认）
-                            </label>
-                            <select
-                              value={notifyTTSEntity}
-                              onChange={(e) => setNotifyTTSEntity(e.target.value)}
-                              className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono"
-                            >
-                              <option value="">跟随平台默认 TTS 引擎</option>
-                              {haTTSEngines.map((eng) => (
-                                <option key={eng.id} value={eng.id}>
-                                  {eng.name} ({eng.id})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                          <div className="space-y-2">
-                            <label className="block text-xs font-medium text-slate-700">
-                              触发提醒时机
-                            </label>
-                            <div className="flex flex-col gap-1.5 text-xs text-slate-700">
-                              <label className="inline-flex items-center gap-2 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={notifyBeforeBlock}
-                                  onChange={(e) => setNotifyBeforeBlock(e.target.checked)}
-                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
-                                />
-                                即将断网前（提前 {notifyAdvanceMin} 分钟）
-                              </label>
-                              <label className="inline-flex items-center gap-2 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={notifyOnBlock}
-                                  onChange={(e) => setNotifyOnBlock(e.target.checked)}
-                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
-                                />
-                                已断网 / 进入强制休息时
-                              </label>
-                              <label className="inline-flex items-center gap-2 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={notifyBeforeUnblock}
-                                  onChange={(e) => setNotifyBeforeUnblock(e.target.checked)}
-                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
-                                />
-                                即将解除断网前（提前 {notifyAdvanceMin} 分钟）
-                              </label>
-                              <label className="inline-flex items-center gap-2 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={notifyOnUnblock}
-                                  onChange={(e) => setNotifyOnUnblock(e.target.checked)}
-                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
-                                />
-                                已解除断网 / 恢复上网时
-                              </label>
-                              <label className="inline-flex items-center gap-2 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={notifyOnManual}
-                                  onChange={(e) => setNotifyOnManual(e.target.checked)}
-                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
-                                />
-                                手动允许 / 禁止 / 恢复按规则切换时
-                              </label>
-                              <label className="inline-flex items-center gap-2 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={notifyOnRuleChange}
-                                  onChange={(e) => setNotifyOnRuleChange(e.target.checked)}
-                                  className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600"
-                                />
-                                手动重置计时或规则/设备启停变更时
-                              </label>
-                            </div>
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-medium text-slate-700 mb-1">
-                              提前提醒时间（分钟）
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              max={30}
-                              value={notifyAdvanceMin}
-                              onChange={(e) => setNotifyAdvanceMin(Number(e.target.value))}
-                              className="w-28 px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-sm font-mono"
-                            />
-                            <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
-                              若播报时音箱处于离线状态，系统将记录通知失败及离线原因到行为动态日志，不影响路由器正常断网/放行。
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="pt-1 border-t border-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => setShowNotifyTemplates((v) => !v)}
-                            className="text-xs font-medium text-sky-700 hover:underline cursor-pointer"
-                          >
-                            {showNotifyTemplates ? '收起自定义播报文案 ▲' : '自定义播报文案（可选，留空使用默认文案） ▼'}
-                          </button>
-
-                          {showNotifyTemplates && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2.5 text-xs">
-                              <div>
-                                <label className="block text-slate-600 mb-1">即将断网前文案</label>
-                                <input
-                                  type="text"
-                                  value={tplBeforeBlock}
-                                  onChange={(e) => setTplBeforeBlock(e.target.value)}
-                                  placeholder="{device}还有{minutes}分钟即将断网，请提前做好准备"
-                                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-slate-600 mb-1">已断网/进入休息文案</label>
-                                <input
-                                  type="text"
-                                  value={tplOnBlock}
-                                  onChange={(e) => setTplOnBlock(e.target.value)}
-                                  placeholder="{device}已断网，请休息一下吧"
-                                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-slate-600 mb-1">即将恢复上网前文案</label>
-                                <input
-                                  type="text"
-                                  value={tplBeforeUnblock}
-                                  onChange={(e) => setTplBeforeUnblock(e.target.value)}
-                                  placeholder="{device}还有{minutes}分钟即将恢复上网"
-                                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-slate-600 mb-1">已恢复上网文案</label>
-                                <input
-                                  type="text"
-                                  value={tplOnUnblock}
-                                  onChange={(e) => setTplOnUnblock(e.target.value)}
-                                  placeholder="{device}已恢复上网"
-                                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-                                />
-                              </div>
-                              <p className="sm:col-span-2 text-[11px] text-slate-400">
-                                可用变量：<span className="font-mono">{'{device}'}</span>（设备名）、
-                                <span className="font-mono">{'{minutes}'}</span>（剩余/休息分钟数）、
-                                <span className="font-mono">{'{rule}'}</span>（规则名）
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 5. 爱快 4.0 配置与触发原理实时预览（点击顶部 ⓘ 原理按钮按需展开） */}
-                  {showPrinciplePreview && (
-                  <div className="rounded-lg border border-sky-200 bg-sky-50 p-3.5 space-y-1.5 text-xs text-slate-700 leading-relaxed">
-                    <p className="text-sm font-semibold text-sky-700">
-                      爱快 4.0 配置与触发原理预览
-                    </p>
                     <p>
                       • <strong>爱快侧配置</strong>：将在所属爱快路由的{' '}
                       <strong>安全设置 → MAC 访问控制</strong>（黑名单模式）中创建 1 条专属托管规则（名称{' '}
@@ -2318,7 +1748,7 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     </p>
                     {cycleEnabled && (
                       <p>
-                        • <strong>计时循环触发</strong>：允许上网期间监测设备流量（
+                        • <strong>计时循环触发</strong>：允许上网期间监测设备 1 分钟真实均速（
                         {activeThresholdKBps > 0 ? `≥ ${activeThresholdKBps} KB/s 视为活跃` : '在线即计时'}
                         ），累计满 <strong>{watchLimitMin} 分钟</strong>后自动启用爱快 MAC 规则断网休息{' '}
                         <strong>{restDurationMin} 分钟</strong>，休满自动停用恢复；中途离线不足{' '}
@@ -2330,30 +1760,612 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                       <span className="font-mono">ig_*</span> 规则，不影响爱快原有配置。
                     </p>
                   </div>
-                  )}
+                )}
+
+                {/* Top Row: 控制模式 + 规则名称 */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">控制模式</label>
+                    <div className="flex rounded-lg border border-slate-300 overflow-hidden text-sm">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionMode('allow')
+                          setWrStartTime('07:00')
+                          setWrEndTime('21:00')
+                        }}
+                        className={`flex-1 py-2 px-2 font-medium cursor-pointer ${
+                          actionMode === 'allow'
+                            ? 'bg-teal-600 text-white'
+                            : 'bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        允许上网（默认断网）
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionMode('block')
+                          setWrStartTime('22:00')
+                          setWrEndTime('07:00')
+                        }}
+                        className={`flex-1 py-2 px-2 font-medium cursor-pointer ${
+                          actionMode === 'block'
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        禁止上网（默认有网）
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      规则名称（可选）
+                    </label>
+                    <input
+                      type="text"
+                      value={policyName}
+                      onChange={(e) => setPolicyName(e.target.value)}
+                      placeholder={
+                        cycleEnabled
+                          ? `留空自动生成：用 ${watchLimitMin} 分钟休 ${restDurationMin} 分钟`
+                          : wrAllDay
+                            ? `留空自动生成：全天${actionMode === 'allow' ? '可用' : '禁止'}`
+                            : `留空自动生成：${wrStartTime} ~ ${wrEndTime} 时段${actionMode === 'allow' ? '可用' : '禁止'}`
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                    />
+                  </div>
                 </div>
 
-                <div className="flex justify-end gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={closePolicyModal}
-                    className="px-4 py-2 text-slate-600 hover:bg-slate-100 text-sm font-medium rounded-lg cursor-pointer"
+                {/* Main 2-Column Layout: 左侧控网策略 · 右侧语音通知 */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                  {/* Left Column: 1.适用日期 + 2.生效时段 + 3.计时循环 */}
+                  <div
+                    className={`rounded-xl border p-4 space-y-3.5 text-sm ${
+                      actionMode === 'allow'
+                        ? 'border-teal-200 bg-teal-50/40'
+                        : 'border-rose-200 bg-rose-50/40'
+                    }`}
                   >
-                    取消
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingPolicy}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-medium rounded-lg cursor-pointer"
-                  >
-                    {savingPolicy
-                      ? '正在保存并同步...'
-                      : editingPolicy
-                        ? '保存修改并同步'
-                        : '保存并同步'}
-                  </button>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {actionMode === 'allow'
+                        ? '允许上网模式：默认保持断网，仅在下方日期与时段内放行。'
+                        : '禁止上网模式：默认保持有网，仅在下方日期与时段内断网（支持跨午夜）。'}
+                    </p>
+
+                    {/* 1. 日期范围 */}
+                    <div className="space-y-2 pt-2 border-t border-slate-200/70">
+                      <label className="block text-sm font-semibold text-slate-800">
+                        1. 适用日期（自动对接法定节假日与调休）
+                      </label>
+                      <div className="flex flex-wrap items-center gap-4">
+                        <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={wrApplyWorkday}
+                            onChange={(e) => setWrApplyWorkday(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          />
+                          工作日
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={wrApplyHoliday}
+                            onChange={(e) => setWrApplyHoliday(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          />
+                          节假日
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={wrApplyCustomRange}
+                            onChange={(e) => setWrApplyCustomRange(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          />
+                          自定义日期区间
+                        </label>
+                      </div>
+                      {wrApplyCustomRange && (
+                        <div className="grid grid-cols-2 gap-2.5 pt-1">
+                          <div>
+                            <label className="block text-xs text-slate-600 mb-1">开始日期</label>
+                            <input
+                              type="date"
+                              required
+                              value={wrDateStart}
+                              onChange={(e) => setWrDateStart(e.target.value)}
+                              className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs text-slate-600 mb-1">结束日期</label>
+                            <input
+                              type="date"
+                              required
+                              value={wrDateEnd}
+                              onChange={(e) => setWrDateEnd(e.target.value)}
+                              className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 2. 当天时段 */}
+                    <div className="space-y-2 pt-2.5 border-t border-slate-200/70">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-800">
+                          2. {actionMode === 'allow' ? '允许上网时段' : '禁止上网时段'}：
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setWrAllDay(true)}
+                          className={`px-3 py-1 rounded-lg border text-xs font-medium cursor-pointer ${
+                            wrAllDay
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          全天
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setWrAllDay(false)}
+                          className={`px-3 py-1 rounded-lg border text-xs font-medium cursor-pointer ${
+                            !wrAllDay
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          指定时间段
+                        </button>
+                      </div>
+                      {!wrAllDay && (
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-xs text-slate-600 mb-1">开始时间</label>
+                            <input
+                              type="time"
+                              value={wrStartTime}
+                              onChange={(e) => setWrStartTime(e.target.value)}
+                              className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-sm font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs text-slate-600 mb-1">结束时间</label>
+                            <input
+                              type="time"
+                              value={wrEndTime}
+                              onChange={(e) => setWrEndTime(e.target.value)}
+                              className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-sm font-mono"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 3. 使用计时循环（默认关闭，按需开启） */}
+                    <div className="space-y-2.5 pt-2.5 border-t border-slate-200/70">
+                      <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={cycleEnabled}
+                          onChange={(e) => setCycleEnabled(e.target.checked)}
+                          className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        />
+                        3. 开启使用计时循环（用满自动休息）
+                      </label>
+
+                      {cycleEnabled && (
+                        <>
+                          <div className="grid grid-cols-3 gap-2.5">
+                            <div>
+                              <label className="block text-xs font-medium text-slate-700 mb-1">
+                                单次可用(分)
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={watchLimitMin}
+                                onChange={(e) => setWatchLimitMin(Number(e.target.value))}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-sm font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-slate-700 mb-1">
+                                休息/清零(分)
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={restDurationMin}
+                                onChange={(e) => setRestDurationMin(Number(e.target.value))}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-sm font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-slate-700 mb-1">
+                                活跃阈值(KB/s)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={activeThresholdKBps}
+                                onChange={(e) => setActiveThresholdKBps(Number(e.target.value))}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-sm font-mono"
+                              />
+                            </div>
+                          </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            用满 {watchLimitMin} 分钟自动断网休息 {restDurationMin} 分钟；中途离线不足{' '}
+                            {restDurationMin} 分钟继续累加，满 {restDurationMin} 分钟清零重计（阈值填 0 表示在线即计时）。
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right Column: 4. Home Assistant 语音通知（可选） */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={notifyEnabled}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                            setNotifyEnabled(next)
+                            if (next && haSpeakers.length === 0) {
+                              loadHASpeakers()
+                            }
+                          }}
+                          className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                        />
+                        <Volume2 className="w-4 h-4 text-sky-600" />
+                        4. Home Assistant 语音通知（可选）
+                      </label>
+                      {notifyEnabled && (
+                        <button
+                          type="button"
+                          disabled={loadingSpeakers}
+                          onClick={loadHASpeakers}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${loadingSpeakers ? 'animate-spin' : ''}`} />
+                          {loadingSpeakers ? '拉取中...' : '刷新音箱'}
+                        </button>
+                      )}
+                    </div>
+
+                    {!notifyEnabled ? (
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        勾选后可从 Home Assistant 多选家庭音箱，在即将断网、已断网/强制休息、恢复上网或手动切换时同时发送语音提醒（音箱离线自动记入行为日志，不阻塞路由器控制）。
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {!haPlatformEnabled && (
+                          <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                            平台级 Home Assistant 集成当前未启用，保存后暂不会播报。请前往{' '}
+                            <Link to="/settings" className="underline font-semibold">
+                              系统设置
+                            </Link>{' '}
+                            开启集成。
+                          </div>
+                        )}
+
+                        {speakerErr && (
+                          <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                            {speakerErr}。请先在{' '}
+                            <Link to="/settings" className="underline font-semibold">
+                              系统设置
+                            </Link>{' '}
+                            中配置并测试连接。
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="block text-xs font-medium text-slate-700">
+                              通知音箱（可多选，已选{' '}
+                              <span className="font-semibold text-sky-700">
+                                {notifySpeakers.length}
+                              </span>{' '}
+                              台）
+                            </label>
+                            <button
+                              type="button"
+                              disabled={notifySpeakers.length === 0 || testingSpeak}
+                              onClick={handleTestSpeak}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Volume2 className="w-3.5 h-3.5" />
+                              {testingSpeak
+                                ? '播报中...'
+                                : notifySpeakers.length > 1
+                                  ? `全部试播 (${notifySpeakers.length})`
+                                  : '试播测试'}
+                            </button>
+                          </div>
+
+                          <div className="max-h-36 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
+                            {haSpeakers.length === 0 && notifySpeakers.length === 0 ? (
+                              <div className="p-3 text-xs text-slate-400 text-center">
+                                {loadingSpeakers
+                                  ? '正在拉取音箱列表...'
+                                  : '暂无可选音箱，请先在系统设置配置 Home Assistant'}
+                              </div>
+                            ) : (
+                              <>
+                                {notifySpeakers
+                                  .filter((s) => !haSpeakers.some((h) => h.entity_id === s.entity_id))
+                                  .map((sp) => (
+                                    <label
+                                      key={sp.entity_id}
+                                      className="flex items-center gap-2 px-2.5 py-1.5 text-xs hover:bg-slate-50 cursor-pointer"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked
+                                        onChange={() => toggleNotifySpeaker(sp)}
+                                        className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
+                                      />
+                                      <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" />
+                                      <span className="font-medium text-slate-800 truncate">
+                                        {sp.entity_name || sp.entity_id}
+                                      </span>
+                                      <span className="text-[11px] text-slate-400 font-mono truncate ml-auto">
+                                        {sp.entity_id}
+                                      </span>
+                                    </label>
+                                  ))}
+                                {haSpeakers.map((sp) => {
+                                  const checked = notifySpeakers.some(
+                                    (s) => s.entity_id === sp.entity_id,
+                                  )
+                                  return (
+                                    <label
+                                      key={sp.entity_id}
+                                      title={`${sp.name} · ${sp.platform_hint} (${sp.entity_id})`}
+                                      className={`flex items-center gap-2 px-2.5 py-1.5 text-xs cursor-pointer transition-colors ${
+                                        checked ? 'bg-sky-50/70' : 'hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() =>
+                                          toggleNotifySpeaker({
+                                            entity_id: sp.entity_id,
+                                            entity_name: sp.name,
+                                            speak_mode: sp.speak_mode || 'auto',
+                                          })
+                                        }
+                                        className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
+                                      />
+                                      <span
+                                        title={sp.is_offline ? `离线 (${sp.state})` : `在线 (${sp.state})`}
+                                        className={`w-2 h-2 rounded-full shrink-0 ${
+                                          sp.is_offline ? 'bg-slate-300' : 'bg-emerald-500'
+                                        }`}
+                                      />
+                                      <span className="font-medium text-slate-800 truncate">
+                                        {sp.name}
+                                        {sp.is_offline && (
+                                          <span className="ml-1 text-[11px] text-slate-400 font-normal">
+                                            [离线]
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span className="text-[11px] text-slate-400 truncate ml-auto shrink-0">
+                                        {sp.platform_hint}
+                                      </span>
+                                    </label>
+                                  )
+                                })}
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {testSpeakFeedback && (
+                          <p
+                            className={`text-xs ${
+                              testSpeakFeedback.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+                            }`}
+                          >
+                            {testSpeakFeedback.text}
+                          </p>
+                        )}
+
+                        {notifySpeakers.some(
+                          (s) => !s.speak_mode || s.speak_mode === 'tts_speak' || s.speak_mode === 'tts_service',
+                        ) &&
+                          haTTSEngines.length > 0 && (
+                            <div>
+                              <label className="block text-xs font-medium text-slate-700 mb-1">
+                                TTS 语音引擎（留空跟随系统默认）
+                              </label>
+                              <select
+                                value={notifyTTSEntity}
+                                onChange={(e) => setNotifyTTSEntity(e.target.value)}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono"
+                              >
+                                <option value="">跟随平台默认 TTS 引擎</option>
+                                {haTTSEngines.map((eng) => (
+                                  <option key={eng.id} value={eng.id}>
+                                    {eng.name} ({eng.id})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+
+                        {/* 触发时机 + 提前分钟数 */}
+                        <div className="space-y-2 pt-1 border-t border-slate-200/70">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-slate-700">触发提醒时机</span>
+                            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                              提前
+                              <input
+                                type="number"
+                                min={1}
+                                max={30}
+                                value={notifyAdvanceMin}
+                                onChange={(e) => setNotifyAdvanceMin(Number(e.target.value))}
+                                className="w-16 px-2 py-0.5 border border-slate-300 bg-white rounded text-xs font-mono text-center"
+                              />
+                              分钟
+                            </label>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs text-slate-700">
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={notifyBeforeBlock}
+                                onChange={(e) => setNotifyBeforeBlock(e.target.checked)}
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
+                              />
+                              即将断网前
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={notifyOnBlock}
+                                onChange={(e) => setNotifyOnBlock(e.target.checked)}
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
+                              />
+                              已断网 / 进入休息
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={notifyBeforeUnblock}
+                                onChange={(e) => setNotifyBeforeUnblock(e.target.checked)}
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
+                              />
+                              即将恢复上网前
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={notifyOnUnblock}
+                                onChange={(e) => setNotifyOnUnblock(e.target.checked)}
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
+                              />
+                              已恢复上网
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={notifyOnManual}
+                                onChange={(e) => setNotifyOnManual(e.target.checked)}
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
+                              />
+                              手动允许/禁止切换
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={notifyOnRuleChange}
+                                onChange={(e) => setNotifyOnRuleChange(e.target.checked)}
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 shrink-0"
+                              />
+                              重置计时/启停变更
+                            </label>
+                          </div>
+                        </div>
+
+                        <div className="pt-1 border-t border-slate-200/70">
+                          <button
+                            type="button"
+                            onClick={() => setShowNotifyTemplates((v) => !v)}
+                            className="text-xs font-medium text-sky-700 hover:underline cursor-pointer"
+                          >
+                            {showNotifyTemplates ? '收起自定义播报文案 ▲' : '自定义播报文案（可选） ▼'}
+                          </button>
+
+                          {showNotifyTemplates && (
+                            <div className="space-y-2 pt-2 text-xs">
+                              <div>
+                                <label className="block text-slate-600 mb-0.5">即将断网前</label>
+                                <input
+                                  type="text"
+                                  value={tplBeforeBlock}
+                                  onChange={(e) => setTplBeforeBlock(e.target.value)}
+                                  placeholder="{device}还有{minutes}分钟即将断网，请提前做好准备"
+                                  className="w-full px-2.5 py-1 border border-slate-300 rounded-lg bg-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-600 mb-0.5">已断网 / 进入休息</label>
+                                <input
+                                  type="text"
+                                  value={tplOnBlock}
+                                  onChange={(e) => setTplOnBlock(e.target.value)}
+                                  placeholder="留空自动区分：休息满时长 / 时段结束"
+                                  className="w-full px-2.5 py-1 border border-slate-300 rounded-lg bg-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-600 mb-0.5">即将恢复上网前</label>
+                                <input
+                                  type="text"
+                                  value={tplBeforeUnblock}
+                                  onChange={(e) => setTplBeforeUnblock(e.target.value)}
+                                  placeholder="{device}还有{minutes}分钟即将恢复上网"
+                                  className="w-full px-2.5 py-1 border border-slate-300 rounded-lg bg-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-600 mb-0.5">已恢复上网</label>
+                                <input
+                                  type="text"
+                                  value={tplOnUnblock}
+                                  onChange={(e) => setTplOnUnblock(e.target.value)}
+                                  placeholder="留空自动区分：休息满恢复 / 允许时段恢复"
+                                  className="w-full px-2.5 py-1 border border-slate-300 rounded-lg bg-white"
+                                />
+                              </div>
+                              <p className="text-[11px] text-slate-400">
+                                变量：<span className="font-mono">{'{device}'}</span>、
+                                <span className="font-mono">{'{minutes}'}</span>、
+                                <span className="font-mono">{'{rule}'}</span>
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </form>
+              </div>
+
+              {/* Pinned Footer */}
+              <div className="flex justify-end gap-2.5 px-6 py-3.5 border-t border-slate-200 bg-slate-50/70 shrink-0">
+                <button
+                  type="button"
+                  onClick={closePolicyModal}
+                  className="px-4 py-2 text-slate-600 hover:bg-slate-200/70 text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPolicy}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  {savingPolicy
+                    ? '正在保存并同步...'
+                    : editingPolicy
+                      ? '保存修改并同步'
+                      : '保存并同步'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
