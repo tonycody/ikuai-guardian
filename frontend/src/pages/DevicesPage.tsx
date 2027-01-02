@@ -226,6 +226,13 @@ export function DevicesPage({ user }: { user: UserInfo }) {
   const [isOnline, setIsOnline] = useState(false)
   const [creatingDevice, setCreatingDevice] = useState(false)
 
+  // Edit Controlled Device Modal (仅支持修改设备名称、类型、防误锁保护；所属路由与 MAC 不可修改)
+  const [editingDevice, setEditingDevice] = useState<ManagedDevice | null>(null)
+  const [editAlias, setEditAlias] = useState('')
+  const [editDeviceType, setEditDeviceType] = useState('phone')
+  const [editIsProtected, setEditIsProtected] = useState(false)
+  const [savingDevice, setSavingDevice] = useState(false)
+
   // Policy Management Modal for a specific Device (统一四段式规则配置，支持新建与编辑)
   const [activeDevice, setActiveDevice] = useState<ManagedDevice | null>(null)
   const [editingPolicy, setEditingPolicy] = useState<ControlPolicy | null>(null)
@@ -454,6 +461,42 @@ export function DevicesPage({ user }: { user: UserInfo }) {
       setMsg({ type: 'err', text: err instanceof Error ? err.message : '创建控制设备失败' })
     } finally {
       setCreatingDevice(false)
+    }
+  }
+
+  const openEditDeviceModal = (d: ManagedDevice) => {
+    setEditingDevice(d)
+    setEditAlias(d.alias || '')
+    setEditDeviceType(d.device_type || 'other')
+    setEditIsProtected(!!d.is_protected)
+  }
+
+  const handleUpdateDevice = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!editingDevice) return
+    const nextAlias = editAlias.trim()
+    if (!nextAlias) {
+      setMsg({ type: 'err', text: '设备名称不能为空' })
+      return
+    }
+    setMsg(null)
+    setSavingDevice(true)
+    try {
+      await apiRequest(`/devices/${editingDevice.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          alias: nextAlias,
+          device_type: editDeviceType,
+          is_protected: editIsProtected,
+        }),
+      })
+      setMsg({ type: 'ok', text: `已更新设备「${nextAlias}」的基础信息` })
+      setEditingDevice(null)
+      await loadAll()
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : '更新设备信息失败' })
+    } finally {
+      setSavingDevice(false)
     }
   }
 
@@ -1134,6 +1177,17 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                     </button>
                     {canManage && (
                       <button
+                        type="button"
+                        onClick={() => openEditDeviceModal(d)}
+                        title="修改设备名称、类型等基础信息"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        编辑
+                      </button>
+                    )}
+                    {canManage && (
+                      <button
                         onClick={() => openCreatePolicyModal(d)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"
                       >
@@ -1649,6 +1703,122 @@ export function DevicesPage({ user }: { user: UserInfo }) {
                   className="px-4 py-2 text-sm font-medium bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg cursor-pointer"
                 >
                   {creatingDevice ? '创建中...' : '创建控制设备'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 1.5: Edit Controlled Device Modal */}
+      {editingDevice && canManage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setEditingDevice(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-900">编辑设备基础信息</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  所属路由器与 MAC 地址作为设备唯一标识不可修改。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingDevice(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateDevice} className="space-y-4">
+              {/* 只读信息 */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">所属爱快路由器</span>
+                  <span className="font-medium text-slate-700">
+                    {editingDevice.router_name || `路由 #${editingDevice.router_id}`}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">MAC 地址</span>
+                  <span className="font-mono font-medium text-slate-700">{editingDevice.mac}</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  设备名称 <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editAlias}
+                  onChange={(e) => setEditAlias(e.target.value)}
+                  placeholder="例如：客厅小米电视、孩子的 iPad"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">设备类型</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {DEVICE_TYPES.map((t) => {
+                    const Icon = t.icon
+                    const active = editDeviceType === t.value
+                    return (
+                      <button
+                        key={t.value}
+                        type="button"
+                        onClick={() => setEditDeviceType(t.value)}
+                        className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        {t.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none pt-1">
+                <input
+                  type="checkbox"
+                  checked={editIsProtected}
+                  onChange={(e) => setEditIsProtected(e.target.checked)}
+                  className="w-4 h-4 mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                />
+                <span>
+                  <strong className="font-medium text-slate-800">开启防误锁保护</strong>
+                  <span className="block text-slate-500 mt-0.5">
+                    开启后禁止对该设备创建断网/上网管控规则或执行手动禁止上网。
+                  </span>
+                </span>
+              </label>
+
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingDevice(null)}
+                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingDevice}
+                  className="px-4 py-2 text-sm font-medium bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                >
+                  {savingDevice ? '保存中...' : '保存修改'}
                 </button>
               </div>
             </form>
